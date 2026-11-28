@@ -1,0 +1,18 @@
+node_modules/
+dist/
+coverage/
+*.log
+.env
+.env.*
+!.env.example
+.data/
+apps/server/uploads/
+apps/server/exports/
+.DS_Store
+.vscode/*
+!.vscode/extensions.json
+*.tsbuildinfo
+
+# Local test artefacts
+apps/server/.test-uploads/
+deploy/api.env

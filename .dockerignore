@@ -1,0 +1,19 @@
+# Keep host artefacts (Windows/macOS binaries, local data, secrets) out of image builds.
+**/node_modules
+**/dist
+.data
+.git
+.github
+docs
+**/.env
+**/.env.*
+!**/.env.example
+deploy/api.env
+apps/server/uploads
+apps/server/exports
+apps/server/.test-uploads
+apps/server/.e2e-uploads
+e2e/test-results
+e2e/playwright-report
+*.log
+*.stackdump

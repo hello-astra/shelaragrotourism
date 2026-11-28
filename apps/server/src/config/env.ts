@@ -1,0 +1,93 @@
+import 'dotenv/config';
+import { z } from 'zod';
+
+const bool = (def: boolean) =>
+  z
+    .enum(['true', 'false', '1', '0', 'yes', 'no'])
+    .optional()
+    .transform((v) => (v === undefined ? def : ['true', '1', 'yes'].includes(v)));
+
+const list = z
+  .string()
+  .optional()
+  .transform((v) =>
+    (v ?? '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
+  );
+
+const schema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  PORT: z.coerce.number().int().positive().default(4000),
+  TRUST_PROXY: z.coerce.number().int().min(0).default(0),
+  API_PUBLIC_URL: z.string().url().default('http://localhost:4000'),
+  WEB_URL: z.string().url().default('http://localhost:5174'),
+  ADMIN_URL: z.string().url().default('http://localhost:5173'),
+  CORS_ORIGINS: list,
+
+  MONGODB_URI: z.string().min(1).default('mongodb://127.0.0.1:27018/hms?replicaSet=rs0'),
+  REDIS_URL: z.string().optional().default(''),
+  QUEUE_DRIVER: z.enum(['auto', 'bullmq', 'inline']).default('auto'),
+  RUN_WORKERS_IN_API: bool(true),
+
+  JWT_ACCESS_SECRET: z.string().min(32, 'JWT_ACCESS_SECRET must be at least 32 characters'),
+  ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().int().positive().default(900),
+  REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().positive().default(30),
+  COOKIE_SECURE: bool(false),
+  COOKIE_DOMAIN: z.string().optional(),
+  /** 64 hex chars (32 bytes) used for AES-256-GCM encryption of channel credentials. */
+  ENCRYPTION_KEY: z.string().regex(/^[0-9a-fA-F]{64}$/, 'ENCRYPTION_KEY must be 64 hex characters'),
+  /** scrypt cost exponent (N = 2^cost). 15 in production; tests lower it for speed. */
+  PASSWORD_HASH_COST: z.coerce.number().int().min(10).max(20).default(15),
+
+  UPLOAD_DIR: z.string().default('uploads'),
+  MAX_UPLOAD_MB: z.coerce.number().positive().default(8),
+
+  LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
+  LOG_PRETTY: bool(false),
+
+  SMTP_HOST: z.string().optional(),
+  SMTP_PORT: z.coerce.number().int().positive().optional(),
+  SMTP_SECURE: bool(false),
+  SMTP_USER: z.string().optional(),
+  SMTP_PASS: z.string().optional(),
+  SMTP_FROM: z.string().optional(),
+
+  WHATSAPP_TOKEN: z.string().optional(),
+  WHATSAPP_PHONE_NUMBER_ID: z.string().optional(),
+  WHATSAPP_API_VERSION: z.string().default('v21.0'),
+  WHATSAPP_TEMPLATE_LANGUAGE: z.string().default('en'),
+
+  SEED_ADMIN_EMAIL: z.string().email().default('admin@hotel.local'),
+  SEED_ADMIN_PASSWORD: z.string().min(10).default('ChangeMe!2026'),
+});
+
+export type Env = z.infer<typeof schema>;
+
+function load(): Env {
+  const parsed = schema.safeParse(process.env);
+  if (!parsed.success) {
+    const issues = parsed.error.issues.map((i) => `  - ${i.path.join('.')}: ${i.message}`).join('\n');
+    // eslint-disable-next-line no-console
+    console.error(`Invalid environment configuration:\n${issues}`);
+    process.exit(1);
+  }
+  const env = parsed.data;
+  if (env.CORS_ORIGINS.length === 0) env.CORS_ORIGINS = [env.WEB_URL, env.ADMIN_URL];
+  if (env.NODE_ENV === 'production' && !env.COOKIE_SECURE) {
+    // eslint-disable-next-line no-console
+    console.warn('COOKIE_SECURE is false in production — refresh cookies will be sent over plain HTTP.');
+  }
+  return env;
+}
+
+export const env = load();
+
+export const isTest = env.NODE_ENV === 'test';
+export const isProd = env.NODE_ENV === 'production';
+
+export function queueDriver(): 'bullmq' | 'inline' {
+  if (env.QUEUE_DRIVER !== 'auto') return env.QUEUE_DRIVER;
+  return env.REDIS_URL ? 'bullmq' : 'inline';
+}

@@ -1,0 +1,40 @@
+{
+  "name": "hms",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Hotel management platform: reservation engine, admin dashboard, guest website and channel management",
+  "engines": {
+    "node": ">=20.19",
+    "npm": ">=10"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/*",
+    "e2e"
+  ],
+  "scripts": {
+    "db:start": "node scripts/dev-mongo.mjs",
+    "db:stop": "node scripts/dev-mongo.mjs --stop",
+    "predev": "node scripts/dev-mongo.mjs --if-local",
+    "dev": "concurrently --kill-others-on-fail -n api,admin,web -c blue,magenta,green \"npm:dev:server\" \"npm:dev:admin\" \"npm:dev:web\"",
+    "dev:server": "npm run dev -w @hms/server",
+    "dev:admin": "npm run dev -w @hms/admin",
+    "dev:web": "npm run dev -w @hms/web",
+    "seed": "npm run seed -w @hms/server --",
+    "seed:chatbot": "npm run seed:chatbot -w @hms/server --",
+    "worker": "npm run worker -w @hms/server",
+    "build": "npm run build --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "test:e2e": "npm run e2e -w @hms/e2e",
+    "demo:lifecycle": "npm run demo:lifecycle -w @hms/server",
+    "load:contention": "npm run load:contention -w @hms/server --",
+    "docs:api": "npm run docs:api -w @hms/server"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  },
+  "scarfSettings": {
+    "enabled": false
+  }
+}
