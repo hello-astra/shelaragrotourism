@@ -5,11 +5,11 @@ test.describe('website: FAQ assistant', () => {
     await page.goto('/');
     const launcher = page.getByRole('button', { name: /chat with us/i });
     await launcher.click();
-    const chat = page.getByRole('dialog', { name: 'Aranya Residency' });
+    const chat = page.getByRole('dialog', { name: 'Shelar Agro Tourism' });
     const log = chat.getByRole('log');
 
     // Greeting with the quick replies; tapping one asks it.
-    await expect(log.getByText(/common questions about staying at aranya residency/i)).toBeVisible();
+    await expect(log.getByText(/common questions about staying at shelar agro tourism/i)).toBeVisible();
     await log.getByRole('button', { name: 'What is your cancellation policy?' }).click();
     await expect(log.getByText(/free cancellation up to 7 days before arrival/i)).toBeVisible();
     await expect(log.getByRole('list', { name: 'Suggested questions' }).getByRole('button')).toHaveCount(2);
@@ -21,7 +21,7 @@ test.describe('website: FAQ assistant', () => {
     await expect(log.getByText(/well-behaved pets are welcome/i)).toBeVisible();
     await input.fill('parkng');
     await chat.getByRole('button', { name: 'Send' }).click();
-    await expect(log.getByText(/free covered parking/i)).toBeVisible();
+    await expect(log.getByText(/free parking on the property/i)).toBeVisible();
 
     // Something the FAQs don't cover: an apology, quick replies and a way to reach the hotel.
     await input.fill('Do you have a helicopter pad?');
@@ -32,7 +32,7 @@ test.describe('website: FAQ assistant', () => {
 
     // The conversation survives navigation; Escape closes the panel and returns focus to the launcher.
     await page.getByRole('navigation', { name: 'Main' }).getByRole('link').first().click();
-    await expect(log.getByText(/free covered parking/i)).toBeVisible();
+    await expect(log.getByText(/free parking on the property/i)).toBeVisible();
     await input.focus();
     await page.keyboard.press('Escape');
     await expect(chat).toBeHidden();

@@ -91,7 +91,7 @@ Index `(status, expiresAt)` for the expiry sweeper.
 
 | Field | Notes |
 |---|---|
-| `ref` | Unique human reference, e.g. `ARN-261119-7KQ2` |
+| `ref` | Unique human reference, e.g. `SAT-261119-7KQ2` |
 | `source`, `channel`, `createdVia` | `WEBSITE \| ADMIN \| OTA \| LEGACY`; channel `DIRECT \| MAKEMYTRIP \| AGODA \| …`; `GUEST \| STAFF \| INTEGRATION \| IMPORT` |
 | `channelRef` | `connectionId, otaReservationId, otaConfirmationCode` — unique `(connectionId, otaReservationId)` |
 | `userId`, `guest{name, email, phone, address, city, country}` | Guest snapshot |

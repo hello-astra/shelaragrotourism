@@ -76,12 +76,18 @@ async function main() {
   /* ── Settings ── */
   await updateSettingsSection(
     'hotel',
-    { name: 'Aranya Residency', address: 'Tableland Road, near Sydney Point, Panchgani, Maharashtra 412805', phone: '+91 20 4000 0000', email: 'reservations@aranya.example', gstin: '' },
+    {
+      name: 'Shelar Agro Tourism',
+      address: 'Village Burdani, Mahabaleshwar-Tapola Road, Mahabaleshwar, Maharashtra',
+      phone: '+91 93236 26381',
+      email: 'shelaragrotourism@gmail.com',
+      gstin: '',
+    },
     ADMIN,
   );
   // A deliberately non-routable UPI handle: replace it with the hotel's real UPI ID before go-live.
-  await updateSettingsSection('payments', { upiVpa: 'aranyaresidency@example', upiPayeeName: 'Aranya Residency' }, ADMIN);
-  await updateSettingsSection('booking', { refPrefix: 'ARN' }, ADMIN);
+  await updateSettingsSection('payments', { upiVpa: 'shelaragrotourism@example', upiPayeeName: 'Shelar Agro Tourism' }, ADMIN);
+  await updateSettingsSection('booking', { refPrefix: 'SAT' }, ADMIN);
   await updateSettingsSection('notifications', { staffEmails: [] }, ADMIN);
 
   /* ── Roles & users ── */
@@ -151,7 +157,7 @@ async function main() {
   /* ── Pricing ── */
   await RateRule.insertMany([
     { name: 'Christmas & New Year peak', type: 'SEASONAL', startDate: `${year}-12-20`, endDate: `${year + 1}-01-03`, adjustment: { kind: 'PERCENT', value: 25 }, priority: 10 },
-    { name: 'New Year’s Eve', type: 'DATE_OVERRIDE', categoryIds: [categories[3].id], startDate: `${year}-12-31`, endDate: `${year}-12-31`, adjustment: { kind: 'SET', value: 2200000 }, priority: 10 },
+    { name: 'New Year’s Eve', type: 'DATE_OVERRIDE', categoryIds: [categories[0].id], startDate: `${year}-12-31`, endDate: `${year}-12-31`, adjustment: { kind: 'SET', value: 850000 }, priority: 10 },
     { name: 'Monsoon value season', type: 'SEASONAL', startDate: `${year + 1}-06-15`, endDate: `${year + 1}-09-15`, adjustment: { kind: 'PERCENT', value: -15 } },
     { name: 'Stay 4 nights, save 10%', type: 'LENGTH_OF_STAY', conditions: { minNights: 4 }, adjustment: { kind: 'PERCENT', value: -10 } },
     { name: 'High demand (80%+ occupancy)', type: 'OCCUPANCY', conditions: { minOccupancyPct: 80 }, adjustment: { kind: 'PERCENT', value: 12 }, channels: ['WEBSITE', 'OTA'] },
@@ -185,13 +191,13 @@ async function main() {
   ]);
 
   /* ── Website content ── */
-  const content = siteContent([categories[0].id, categories[1].id, categories[3].id]);
+  const content = siteContent(categories.map((c) => c.id));
   await SiteContent.create({ _id: 'site', draft: content, published: content, publishedAt: new Date(), publishedBy: { name: admin.name } });
-  await Post.insertMany(POSTS.map((p, i) => ({ ...p, status: 'PUBLISHED', publishedAt: new Date(Date.now() - (i + 1) * 9 * 86_400_000), author: 'Team Aranya' })));
+  await Post.insertMany(POSTS.map((p, i) => ({ ...p, status: 'PUBLISHED', publishedAt: new Date(Date.now() - (i + 1) * 9 * 86_400_000), author: 'Team Shelar' })));
   await Testimonial.insertMany(TESTIMONIALS.map((t, i) => ({ ...t, sortOrder: i })));
   await Faq.insertMany(FAQS.map((f, i) => ({ ...f, sortOrder: i })));
   await Feedback.insertMany([
-    { name: 'Nikhil Shah', email: 'nikhil@example.com', rating: 5, message: 'Loved the sunrise walk and the strawberry pancakes. Housekeeping was excellent.', status: 'NEW' },
+    { name: 'Nikhil Shah', email: 'nikhil@example.com', rating: 5, message: 'Loved the strawberry farm visit and the sunrise from our lanai. Housekeeping was excellent.', status: 'NEW' },
     { name: 'Riya Kapoor', rating: 3, message: 'Great views but the Wi-Fi in room 104 was patchy in the evening.', status: 'NEW' },
   ]);
   await Enquiry.insertMany([
@@ -202,7 +208,7 @@ async function main() {
   const relay = await createConnection({ channel: 'GENERIC_API', name: 'Channel manager relay', settings: { defaultSourceChannel: 'MAKEMYTRIP' } }, staff);
   await setMappings(
     relay.connection._id,
-    categories.map((c, i) => ({ categoryId: c.id, otaRoomTypeCode: ['GDLX', 'VVPR', 'FMST', 'HRST'][i], otaRatePlanCode: 'EP' })),
+    categories.map((c, i) => ({ categoryId: c.id, otaRoomTypeCode: ['VVRM', 'TTRM'][i], otaRatePlanCode: 'EP' })),
     staff,
   );
   await createConnection({ channel: 'MAKEMYTRIP', name: 'MakeMyTrip (awaiting partner access)', propertyCode: '' }, staff);
@@ -221,7 +227,8 @@ async function main() {
     userId?: string;
     silent?: boolean;
   }) {
-    const category = random() < 0.45 ? categories[0] : random() < 0.6 ? categories[1] : random() < 0.6 ? categories[2] : categories[3];
+    // Roughly in proportion to the rooms: four Valley View, two Table Top.
+    const category = random() < 0.65 ? categories[0] : categories[1];
     const roomsCount = opts.rooms ?? (random() < 0.85 ? 1 : 2);
     const channel: ChannelCode = opts.source === 'OTA' ? pick(otaChannels) : 'DIRECT';
     try {
@@ -262,9 +269,22 @@ async function main() {
     );
   }
 
+  // The demo guest account: one past stay and one upcoming booking with a UPI payment awaiting verification.
+  // Created first so the other bookings can't fill a six-room property on those dates.
+  const mine = await make({ checkIn: addDays(today, 21), nights: 2, source: 'WEBSITE', userId: String(guestUser._id), silent: false });
+  if (mine) {
+    await Booking.updateOne({ _id: mine._id }, { $set: { 'guest.name': guestUser.name, 'guest.email': guestUser.email, 'guest.phone': guestUser.phone } });
+    await submitGuestUpiPayment(String(mine._id), { amount: Math.round(mine.pricing.grandTotal / 200) * 100, reference: `UTR${between(100000000, 999999999)}777` }, { type: 'GUEST', name: guestUser.name, userId: String(guestUser._id) });
+  }
+  const minePast = await make({ checkIn: addDays(today, -40), nights: 2, source: 'WEBSITE', userId: String(guestUser._id) });
+  if (minePast) {
+    await pay(String(minePast._id), 'UPI', minePast.pricing.grandTotal, addDays(minePast.checkIn, -5), 'ADVANCE');
+    await Booking.updateOne({ _id: minePast._id }, { $set: { status: 'CHECKED_OUT', 'guest.name': guestUser.name, 'guest.email': guestUser.email, 'guest.phone': guestUser.phone } });
+  }
+
   // Completed stays over the last ~90 days.
   for (let d = -90; d <= -3; d += between(1, 2)) {
-    for (let k = 0; k < between(1, 3); k++) {
+    for (let k = 0; k < between(1, 2); k++) {
       const nights = between(1, 4);
       if (d + nights > -1) continue;
       const source = pick(['WEBSITE', 'WEBSITE', 'ADMIN', 'OTA', 'OTA'] as const);
@@ -294,8 +314,8 @@ async function main() {
     }
   }
 
-  // Guests in house now (checked in), plus today's arrivals and a departure.
-  for (let i = 0; i < 4; i++) {
+  // Guests in house now (checked in), plus today's arrival and a departure, leaving rooms free tonight.
+  for (let i = 0; i < 2; i++) {
     const b = await make({ checkIn: addDays(today, -between(0, 2)), nights: between(3, 5), source: pick(['WEBSITE', 'ADMIN', 'OTA'] as const) });
     if (!b) continue;
     await pay(String(b._id), 'UPI', Math.round(b.pricing.grandTotal / 200) * 100, addDays(b.checkIn, -3), 'ADVANCE');
@@ -306,7 +326,7 @@ async function main() {
     await pay(String(departing._id), 'UPI', Math.round(departing.pricing.grandTotal / 200) * 100, addDays(departing.checkIn, -4), 'ADVANCE');
     await Booking.updateOne({ _id: departing._id }, { $set: { status: 'CHECKED_IN', checkedInAt: new Date() } });
   }
-  for (let i = 0; i < 2; i++) await make({ checkIn: today, nights: between(1, 3), source: pick(['WEBSITE', 'OTA'] as const), silent: false });
+  await make({ checkIn: today, nights: between(1, 3), source: pick(['WEBSITE', 'OTA'] as const), silent: false });
 
   // Upcoming reservations over the next two months.
   for (let d = 1; d <= 60; d += between(1, 3)) {
@@ -316,18 +336,6 @@ async function main() {
     if (source !== 'OTA' && random() < 0.55) await pay(String(b._id), 'UPI', Math.round((b.pricing.grandTotal * 0.3) / 100) * 100, today, 'ADVANCE');
   }
 
-  // The demo guest account: one past stay and one upcoming booking with a UPI payment awaiting verification.
-  const mine = await make({ checkIn: addDays(today, 21), nights: 2, source: 'WEBSITE', userId: String(guestUser._id), silent: false });
-  if (mine) {
-    await Booking.updateOne({ _id: mine._id }, { $set: { 'guest.name': guestUser.name, 'guest.email': guestUser.email, 'guest.phone': guestUser.phone } });
-    await submitGuestUpiPayment(String(mine._id), { amount: Math.round(mine.pricing.grandTotal / 200) * 100, reference: `UTR${between(100000000, 999999999)}777` }, { type: 'GUEST', name: guestUser.name, userId: String(guestUser._id) });
-  }
-  const minePast = await make({ checkIn: addDays(today, -40), nights: 2, source: 'WEBSITE', userId: String(guestUser._id) });
-  if (minePast) {
-    await pay(String(minePast._id), 'UPI', minePast.pricing.grandTotal, addDays(minePast.checkIn, -5), 'ADVANCE');
-    await Booking.updateOne({ _id: minePast._id }, { $set: { status: 'CHECKED_OUT', 'guest.name': guestUser.name, 'guest.email': guestUser.email, 'guest.phone': guestUser.phone } });
-  }
-
   // A pending guest cancellation request and an OTA booking without a room assigned.
   const toCancel = await make({ checkIn: addDays(today, 14), nights: 2, source: 'WEBSITE' });
   if (toCancel) await requestCancellation(String(toCancel._id), 'Our travel dates have changed', { type: 'GUEST', name: toCancel.guest.name });
@@ -335,7 +343,7 @@ async function main() {
   if (unassigned) await assignRoom(String(unassigned._id), String(unassigned.rooms[0]._id), { roomId: null }, staff);
 
   // Maintenance block on one room.
-  await createBlock({ roomId: categories[0].roomIds[5], startDate: addDays(today, 3), endDate: addDays(today, 6), reason: 'MAINTENANCE', note: 'Bathroom re-tiling' }, staff).catch(() => undefined);
+  await createBlock({ roomId: categories[0].roomIds[3], startDate: addDays(today, 3), endDate: addDays(today, 6), reason: 'MAINTENANCE', note: 'Bathroom re-tiling' }, staff).catch(() => undefined);
 
   await drainInlineJobs();
   logger.info({ bookings: created }, 'seed complete');

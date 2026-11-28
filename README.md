@@ -22,7 +22,7 @@ Run everything from the repository root:
 npm install                                     # installs every workspace (apps/*, packages/*, e2e)
 cp apps/server/.env.example apps/server/.env    # set JWT_ACCESS_SECRET and ENCRYPTION_KEY (see comments)
 npm run db:start                                # single-node MongoDB replica set on 127.0.0.1:27018 (transactions need one)
-npm run seed -- --reset                         # realistic demo hotel: 16 rooms, ~150 bookings, payments, content
+npm run seed:reset                              # drops the dev database; demo data for Shelar Agro Tourism: 6 rooms, ~110 bookings, payments, content
 npm run dev                                     # API :4000 · admin :5173 · website :5174
 ```
 
@@ -40,7 +40,7 @@ Without Redis: leave `REDIS_URL` empty. Jobs then run in-process (fine for a sin
 | Admin `:5173` | accounts@hotel.local | Accounts!2026 | Accountant (custom role) |
 | Website `:5174` | guest@example.com | Guest!2026 | Guest with a past stay and an upcoming booking |
 
-Seed photos are Unsplash placeholders; replace them with the hotel's own photography in Admin → Rooms / Website. The seeded UPI ID `aranyaresidency@example` is deliberately non-routable; set the real one in Admin → Settings → Payments.
+Seed photos are Unsplash placeholders; replace them with the hotel's own photography in Admin → Rooms / Website. The seeded UPI ID `shelaragrotourism@example` is deliberately non-routable; set the real one in Admin → Settings → Payments.
 
 ## Scripts
 
@@ -51,7 +51,7 @@ All commands run from the repository root (npm workspaces).
 | `npm run dev` | Local MongoDB (if not running) + API + admin + website in watch mode |
 | `npm run dev:server` / `dev:admin` / `dev:web` | Just one app |
 | `npm run db:start` / `npm run db:stop` | Start / stop the local replica set |
-| `npm run seed -- --reset` | Drop and seed the development database |
+| `npm run seed:reset` | Drop and seed the development database (same as `npm run seed -- --reset`, which Windows PowerShell mangles: it strips the bare `--`) |
 | `npm run seed:chatbot` | Add the sample FAQs with FAQ assistant training data (utterances, keywords, quick replies) to an existing database, no reset; `-- --reset-missed` also clears the missed-question log |
 | `npm test` | Server integration tests (in-memory MongoDB replica set) + shared unit tests |
 | `npm run test:e2e` | Browser end-to-end tests: starts an isolated, freshly seeded stack (API :4100, admin :5273, website :5274) and drives both apps in Edge/Chromium. Needs `npm run db:start` |

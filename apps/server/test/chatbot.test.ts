@@ -16,7 +16,7 @@ beforeAll(async () => {
 describe('FAQ assistant: welcome', () => {
   it('greets with the hotel name and the quick-reply questions in display order', async () => {
     const res = await api().get('/api/v1/chat/welcome').expect(200);
-    expect(res.body.greeting).toContain('Aranya Residency');
+    expect(res.body.greeting).toContain('Shelar Agro Tourism');
     expect(res.body.suggestions).toEqual(FAQS.filter((f) => f.isQuickReply).map((f) => f.question).slice(0, 4));
   });
 });
@@ -50,7 +50,7 @@ describe('FAQ assistant: matching layers', () => {
     expect(await ask(message)).toMatchObject({ source: 'fuzzy', intent });
   });
 
-  it.each(['tell me a joke', 'hotel wifi password', 'do you have a gym', 'what time does the pool open', 'room service menu'])(
+  it.each(['tell me a joke', 'hotel wifi password', 'do you have a gym', 'what time does the gym open', 'room service menu'])(
     'does not answer an unrelated question that shares a few words with an FAQ: %s',
     async (message) => {
       expect((await ask(message)).source).toBe('fallback');

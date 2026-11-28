@@ -66,7 +66,7 @@ npm workspaces; run everything from the repository root.
 npm install                           # all workspaces
 cp apps/server/.env.example apps/server/.env   # then set JWT_ACCESS_SECRET and ENCRYPTION_KEY
 npm run db:start                      # single-node MongoDB replica set on :27018 (uses local mongod)
-npm run seed -- --reset               # realistic demo data
+npm run seed:reset                    # realistic demo data (drops the database)
 npm run dev                           # starts MongoDB if needed, then API :4000, admin :5173, website :5174
 npm test                              # integration tests (in-memory replica set)
 npm run test:e2e                      # browser tests on an isolated, freshly seeded stack (:4100/:5273/:5274)

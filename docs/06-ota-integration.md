@@ -144,7 +144,7 @@ Use this to connect the current channel manager (if it supports custom endpoints
 ```json
 {
   "type": "ARI_UPDATE",
-  "propertyCode": "ARANYA-01",
+  "propertyCode": "SHELAR-01",
   "currency": "INR",
   "amountsIn": "paise",
   "generatedAt": "2026-11-20T10:15:00.000Z",

@@ -2,14 +2,14 @@ import type { SettingsDTO } from '@hms/shared';
 
 export const DEFAULT_SETTINGS: SettingsDTO = {
   hotel: {
-    name: 'Aranya Residency',
+    name: 'Shelar Agro Tourism',
     timezone: 'Asia/Kolkata',
     currency: 'INR',
     checkInTime: '13:00',
     checkOutTime: '11:00',
-    address: '',
-    phone: '',
-    email: '',
+    address: 'Village Burdani, Mahabaleshwar-Tapola Road, Mahabaleshwar, Maharashtra',
+    phone: '+91 93236 26381',
+    email: 'shelaragrotourism@gmail.com',
     gstin: '',
   },
   booking: {
@@ -22,7 +22,7 @@ export const DEFAULT_SETTINGS: SettingsDTO = {
     autoAssignRooms: true,
     // Nights of Friday (5) and Saturday (6) use the weekend price.
     weekendNights: [5, 6],
-    refPrefix: 'ARN',
+    refPrefix: 'SAT',
     inventoryHorizonDays: 400,
     allowCouponWithPromotion: false,
   },

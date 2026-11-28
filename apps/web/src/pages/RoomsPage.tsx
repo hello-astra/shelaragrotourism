@@ -106,7 +106,7 @@ export default function RoomsPage() {
   const [holdError, setHoldError] = useState<string | null>(null);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [lightbox, setLightbox] = useState<{ images: AvailabilityCategoryDTO['category']['images']; index: number } | null>(null);
-  usePageMeta({ title: 'Rooms & suites', description: 'Live availability and our best direct rates.' });
+  usePageMeta({ title: 'Our rooms', description: 'Live availability and our best direct rates.' });
 
   const searchKey = search ? `${search.checkIn}|${search.checkOut}` : '';
   useEffect(() => {
@@ -216,7 +216,7 @@ export default function RoomsPage() {
     <div className="container-page py-12 md:py-16">
       <header className="max-w-3xl">
         <p className="eyebrow text-brass-dark">Stay with us</p>
-        <h1 className="mt-3 text-5xl md:text-6xl">Rooms &amp; suites</h1>
+        <h1 className="mt-3 text-5xl md:text-6xl">Our rooms</h1>
       </header>
 
       <SearchBar variant="bar" className="mt-10" initial={search} onSearch={(s) => updateParams(searchToParams(s))} />

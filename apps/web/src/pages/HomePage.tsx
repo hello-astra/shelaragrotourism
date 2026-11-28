@@ -142,7 +142,7 @@ export default function HomePage() {
         <section className="bg-ivory-deep py-24 md:py-32">
           <div className="container-page">
             <div className="flex flex-col justify-between gap-6 md:flex-row md:items-end">
-              <SectionHeading eyebrow="Stay" title="Rooms & suites" intro="Each room is shaped by the view outside it — from garden mornings to ridge-top evenings." />
+              <SectionHeading eyebrow="Stay" title="Our rooms" intro="Six rooms, two views: wake up to the valley from your lanai, or look out over the table top." />
               <Reveal>
                 <Link to="/rooms" className="eyebrow text-brass-dark hover:underline">
                   View all rooms

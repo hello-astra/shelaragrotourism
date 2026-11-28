@@ -137,7 +137,7 @@ function BookingSection({ value }: { value: SettingsDTO['booking'] }) {
         <Field label="Max nights per stay">
           <Input type="number" min={1} max={90} value={f.maxNights} onChange={num('maxNights')} />
         </Field>
-        <Field label="Booking reference prefix" hint="2–5 letters, e.g. ARN → ARN-261120-7KQ2Z">
+        <Field label="Booking reference prefix" hint="2–5 letters, e.g. SAT → SAT-261120-7KQ2Z">
           <Input value={f.refPrefix} maxLength={5} onChange={(e) => setF({ ...f, refPrefix: e.target.value.toUpperCase() })} />
         </Field>
         <Field label="Inventory horizon (days)" hint="How far ahead inventory is prepared">

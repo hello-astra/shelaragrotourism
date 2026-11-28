@@ -21,7 +21,7 @@ export default function FindBookingPage() {
     e.preventDefault();
     setError(null);
     const reference = ref.trim().toUpperCase();
-    if (reference.length < 6) return setError('Enter your booking reference, e.g. ARN-261120-7KQ2D.');
+    if (reference.length < 6) return setError('Enter your booking reference, e.g. SAT-261120-7KQ2D.');
     if (contact.trim().length < 5) return setError('Enter the email address or mobile number used for the booking.');
     setBusy(true);
     try {
@@ -53,7 +53,7 @@ export default function FindBookingPage() {
       </div>
       <form onSubmit={submit} className="space-y-6 border border-sand bg-white/70 p-6 sm:p-10" noValidate>
         <Field label="Booking reference" required>
-          {(p) => <Input {...p} value={ref} onChange={(e) => setRef(e.target.value.toUpperCase())} autoComplete="off" placeholder="ARN-261120-XXXXX" />}
+          {(p) => <Input {...p} value={ref} onChange={(e) => setRef(e.target.value.toUpperCase())} autoComplete="off" placeholder="SAT-261120-XXXXX" />}
         </Field>
         <Field label="Email or mobile number" required>
           {(p) => <Input {...p} value={contact} onChange={(e) => setContact(e.target.value)} autoComplete="email" />}

@@ -75,7 +75,7 @@ export function Footer() {
           <p className="eyebrow mb-5 text-brass-light">Explore</p>
           <ul className="space-y-3 text-sm">
             {[
-              ['/rooms', 'Rooms & suites'],
+              ['/rooms', 'Our rooms'],
               ['/offers', 'Offers'],
               ['/blog', 'Journal'],
               ['/faq', 'Questions'],

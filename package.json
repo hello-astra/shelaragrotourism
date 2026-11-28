@@ -21,6 +21,7 @@
     "dev:admin": "npm run dev -w @hms/admin",
     "dev:web": "npm run dev -w @hms/web",
     "seed": "npm run seed -w @hms/server --",
+    "seed:reset": "npm run seed -w @hms/server -- --reset",
     "seed:chatbot": "npm run seed:chatbot -w @hms/server --",
     "worker": "npm run worker -w @hms/server",
     "build": "npm run build --workspaces --if-present",
