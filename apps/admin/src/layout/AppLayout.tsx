@@ -1,12 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
-import { Bell, ChevronDown, Hotel, KeyRound, LogOut, Menu, Search, X } from 'lucide-react';
+import { ArrowLeftRight, Bell, ChevronDown, Hotel, KeyRound, LogOut, Menu, Search, X } from 'lucide-react';
 import { Suspense, useEffect, useState, type FormEvent } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { toast } from 'sonner';
-import type { AuthResponse, NotificationDTO, SettingsDTO } from '@hms/shared';
+import type { AuthResponse, ChannelConnectionDTO, NotificationDTO, SettingsDTO } from '@hms/shared';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { Modal, Popover } from '@/components/overlay';
-import { Button, cn, Field, Input, Loading, Spinner } from '@/components/ui';
+import { Button, cn, Field, Input, Loading, Spinner, StatusDot } from '@/components/ui';
 import { api } from '@/lib/api';
 import { logout, useCanAny } from '@/lib/auth';
 import { fmtRelative } from '@/lib/format';
@@ -15,25 +15,63 @@ import { useRealtime } from '@/lib/realtime';
 import { useAuth, useUi } from '@/lib/store';
 import { NAV } from './nav';
 
+/** Channel-manager health at a glance, in the sidebar footer. Shares its cache with the Channel manager page. */
+function ChannelManagerStatus({ onNavigate }: { onNavigate?: () => void }) {
+  const connections = useQuery({ queryKey: ['channels', 'connections'], queryFn: () => api<ChannelConnectionDTO[]>('/admin/channels'), refetchInterval: 60_000, staleTime: 30_000 });
+  const list = (connections.data ?? []).filter((c) => c.supported);
+  const conn = list.find((c) => c.status === 'ACTIVE') ?? list[0];
+  let tone: 'emerald' | 'amber' | 'rose' | 'gray' = 'gray';
+  let title = 'Channel manager';
+  let detail = connections.isPending ? 'Checking…' : 'Not connected';
+  if (conn) {
+    title = conn.name;
+    const last = [conn.lastSync.availabilityAt, conn.lastSync.reservationsAt, conn.lastSync.reservationPushedAt].filter(Boolean).sort().at(-1);
+    if (conn.status === 'ACTIVE' && conn.health.consecutiveFailures) [tone, detail] = ['rose', 'Sync failing — check now'];
+    else if (conn.status === 'ACTIVE') [tone, detail] = ['emerald', last ? `In sync · ${fmtRelative(last)}` : 'Connected · waiting for activity'];
+    else [tone, detail] = ['amber', conn.status === 'PAUSED' ? 'Paused' : 'Setup not finished'];
+  }
+  return (
+    <NavLink
+      to="/channels"
+      onClick={onNavigate}
+      className="flex items-center gap-3 rounded-xl border border-slate-200/80 bg-slate-50/80 px-3 py-2.5 transition-colors hover:border-slate-300 hover:bg-white"
+    >
+      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white text-slate-500 shadow-card ring-1 ring-slate-200/80">
+        <ArrowLeftRight className="h-4 w-4" aria-hidden />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-[13px] font-semibold text-slate-800">{title}</span>
+        <span className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500">
+          <StatusDot tone={tone} pulse={tone === 'emerald'} />
+          <span className="truncate">{detail}</span>
+        </span>
+      </span>
+    </NavLink>
+  );
+}
+
 function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const canAny = useCanAny();
   const hotelName = useQuery({ queryKey: ['settings'], queryFn: () => api<SettingsDTO>('/admin/settings'), staleTime: 5 * 60_000 }).data?.hotel.name;
   return (
-    <nav className="flex h-full flex-col bg-slate-900 text-slate-300" aria-label="Main">
-      <div className="flex h-14 shrink-0 items-center gap-2 border-b border-white/10 px-4">
-        <span className="flex h-7 w-7 items-center justify-center rounded-md bg-indigo-500 text-white">
-          <Hotel className="h-4 w-4" />
+    <nav className="flex h-full flex-col border-r border-slate-200/80 bg-white" aria-label="Main">
+      <div className="flex h-16 shrink-0 items-center gap-3 px-5">
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-sm shadow-indigo-600/30">
+          <Hotel className="h-[18px] w-[18px]" />
         </span>
-        <span className="truncate text-sm font-semibold text-white">{hotelName ?? 'Hotel admin'}</span>
+        <span className="min-w-0">
+          <span className="block truncate text-sm font-semibold leading-5 text-slate-900">{hotelName ?? 'Hotel admin'}</span>
+          <span className="block text-xs leading-4 text-slate-500">Management console</span>
+        </span>
       </div>
-      <div className="flex-1 space-y-5 overflow-y-auto px-3 py-4 scrollbar-thin">
+      <div className="flex-1 space-y-6 overflow-y-auto px-3 pb-4 pt-2 scrollbar-thin">
         {NAV.map((group) => {
           const items = group.items.filter((i) => canAny(i.perms));
           if (!items.length) return null;
           return (
             <div key={group.group}>
-              <p className="px-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500">{group.group}</p>
-              <ul className="mt-1.5 space-y-0.5">
+              <p className="px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400">{group.group}</p>
+              <ul className="mt-2 space-y-0.5">
                 {items.map((item) => (
                   <li key={item.to}>
                     <NavLink
@@ -42,13 +80,17 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
                       onClick={onNavigate}
                       className={({ isActive }) =>
                         cn(
-                          'flex items-center gap-2.5 rounded-md px-2 py-1.5 text-sm font-medium transition-colors',
-                          isActive ? 'bg-white/10 text-white' : 'text-slate-300 hover:bg-white/5 hover:text-white',
+                          'group flex h-9 items-center gap-3 rounded-lg px-3 text-[13.5px] font-medium transition-colors',
+                          isActive ? 'bg-indigo-50 text-indigo-700' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900',
                         )
                       }
                     >
-                      <item.icon className="h-4 w-4 shrink-0 opacity-80" aria-hidden />
-                      {item.label}
+                      {({ isActive }) => (
+                        <>
+                          <item.icon className={cn('h-[18px] w-[18px] shrink-0', isActive ? 'text-indigo-600' : 'text-slate-400 group-hover:text-slate-600')} aria-hidden />
+                          {item.label}
+                        </>
+                      )}
                     </NavLink>
                   </li>
                 ))}
@@ -57,6 +99,11 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           );
         })}
       </div>
+      {canAny(['channels:read']) ? (
+        <div className="shrink-0 border-t border-slate-100 p-3">
+          <ChannelManagerStatus onNavigate={onNavigate} />
+        </div>
+      ) : null}
     </nav>
   );
 }
@@ -82,7 +129,7 @@ function NotificationsBell() {
         </Button>
       }
     >
-      <div className="flex items-center justify-between border-b border-slate-200 px-4 py-2.5">
+      <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
         <p className="text-sm font-semibold text-slate-900">Notifications</p>
         {unread ? (
           <Button size="sm" variant="ghost" loading={readAll.isPending} onClick={() => readAll.mutate()}>
@@ -185,8 +232,8 @@ function UserMenu() {
         role="menu"
         className="w-56 py-1"
         trigger={
-          <button type="button" onClick={() => setOpen((o) => !o)} className="flex items-center gap-2 rounded-md px-1.5 py-1 hover:bg-slate-100" aria-haspopup="menu" aria-expanded={open}>
-            <span className="flex h-7 w-7 items-center justify-center rounded-full bg-indigo-100 text-xs font-semibold text-indigo-700">{initials}</span>
+          <button type="button" onClick={() => setOpen((o) => !o)} className="flex items-center gap-2.5 rounded-lg py-1 pl-1 pr-2 transition-colors hover:bg-slate-100" aria-haspopup="menu" aria-expanded={open}>
+            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-indigo-100 to-violet-100 text-xs font-semibold text-indigo-700 ring-1 ring-indigo-200/60">{initials}</span>
             <span className="hidden text-left sm:block">
               <span className="block text-sm font-medium leading-4 text-slate-900">{user.name}</span>
               <span className="block text-[11px] leading-4 text-slate-500">{user.roles.join(', ')}</span>
@@ -236,14 +283,14 @@ function SearchBox() {
     setQ('');
   };
   return (
-    <form onSubmit={submit} className="relative w-full max-w-sm" role="search">
-      <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+    <form onSubmit={submit} className="relative w-full max-w-md" role="search">
+      <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
       <input
         value={q}
         onChange={(e) => setQ(e.target.value)}
-        placeholder="Find booking: ref, guest, phone…"
+        placeholder="Search bookings by ref, guest or phone…"
         aria-label="Search bookings"
-        className="h-9 w-full rounded-md border-0 bg-slate-100 pl-8 pr-3 text-sm placeholder:text-slate-500 focus:bg-white focus:ring-2 focus:ring-indigo-500"
+        className="h-10 w-full rounded-xl border-0 bg-slate-100/80 pl-9 pr-3 text-sm ring-1 ring-inset ring-transparent transition placeholder:text-slate-400 hover:bg-slate-100 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
       />
     </form>
   );
@@ -264,32 +311,33 @@ export default function AppLayout() {
 
   return (
     <div className="min-h-screen">
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 lg:block">
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 lg:block">
         <Sidebar />
       </aside>
       {sidebarOpen ? (
         <div className="fixed inset-0 z-40 lg:hidden" role="dialog" aria-modal="true">
-          <div className="absolute inset-0 bg-slate-900/50" onClick={() => setSidebarOpen(false)} />
-          <div className="absolute inset-y-0 left-0 w-64">
+          <div className="absolute inset-0 bg-slate-900/40 backdrop-blur-[2px]" onClick={() => setSidebarOpen(false)} />
+          <div className="animate-in absolute inset-y-0 left-0 w-72 shadow-pop">
             <Sidebar onNavigate={() => setSidebarOpen(false)} />
-            <button className="absolute right-2 top-3 rounded p-1 text-slate-300 hover:text-white" onClick={() => setSidebarOpen(false)} aria-label="Close menu">
+            <button className="absolute right-3 top-4 rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700" onClick={() => setSidebarOpen(false)} aria-label="Close menu">
               <X className="h-5 w-5" />
             </button>
           </div>
         </div>
       ) : null}
-      <div className="lg:pl-60">
-        <header className="no-print sticky top-0 z-20 flex h-14 items-center gap-3 border-b border-slate-200 bg-white/95 px-4 backdrop-blur sm:px-6">
+      <div className="lg:pl-64">
+        <header className="no-print sticky top-0 z-20 flex h-16 items-center gap-3 border-b border-slate-200/70 bg-white/80 px-4 backdrop-blur-md sm:px-6 lg:px-8">
           <Button variant="ghost" size="icon" className="lg:hidden" onClick={() => setSidebarOpen(true)} aria-label="Open menu">
             <Menu className="h-5 w-5" />
           </Button>
           <SearchBox />
-          <div className="ml-auto flex items-center gap-1">
+          <div className="ml-auto flex items-center gap-2">
             <NotificationsBell />
+            <span className="mx-1 hidden h-6 w-px bg-slate-200 sm:block" aria-hidden />
             <UserMenu />
           </div>
         </header>
-        <main className="mx-auto max-w-[1600px] px-4 py-6 sm:px-6">
+        <main className="animate-in mx-auto max-w-[1480px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
           <ErrorBoundary key={location.pathname}>
             <Suspense fallback={<Loading />}>
               <Outlet />

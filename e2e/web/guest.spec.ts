@@ -83,8 +83,8 @@ test.describe('website: guest self-service', () => {
     await page.goto('/blog');
     await page.getByRole('link', { name: /slow weekend/i }).first().click();
     await expect(page.getByRole('heading', { name: 'Day one' })).toBeVisible();
-    await expect(page.getByRole('img', { name: /loungers on the terrace/i })).toBeVisible();
-    await expect(page.getByText('The terrace at golden hour')).toBeVisible();
+    await expect(page.getByRole('img', { name: /morning mist rolling over the valley/i })).toBeVisible();
+    await expect(page.getByText('Mist over the valley')).toBeVisible();
     await page.goto('/faq');
     await page.getByText('What are the check-in and check-out times?').click(); // native <details> disclosure
     await expect(page.getByText(/check-in is from 1:00 pm/i)).toBeVisible();

@@ -7,6 +7,7 @@ import type {
   AdvanceRule,
   AuthAudience,
   BlockReason,
+  BookingEngineDisplay,
   BookingPaymentStatus,
   BookingSource,
   BookingStatus,
@@ -16,6 +17,7 @@ import type {
   ChannelConnectionStatus,
   ChannelEventStatus,
   ChannelEventType,
+  ChannelManagerCode,
   CollectionBucket,
   CollectionsBasis,
   ContentStatus,
@@ -39,10 +41,12 @@ import type {
   PaymentStatus,
   PaymentType,
   RateRuleType,
+  ReservationPushStatus,
   RoomStatus,
   SalesChannel,
   SyncOperation,
   SyncStatus,
+  WebsiteBookingMode,
 } from './enums';
 
 export type Id = string;
@@ -730,6 +734,11 @@ export interface SettingsDTO {
   channels: {
     defaultRateAdjustmentPercent: number;
     ariPushDebounceSeconds: number;
+    /** NATIVE: this system's checkout on the website. STAYFLEXI_EMBED: the website shows Stayflexi's booking engine. */
+    websiteBookingMode: WebsiteBookingMode;
+    /** The hotel's Stayflexi booking-engine link (from the Stayflexi dashboard). */
+    bookingEngineUrl: string;
+    bookingEngineDisplay: BookingEngineDisplay;
   };
   updatedAt?: ISODateTime;
 }
@@ -881,22 +890,28 @@ export interface MediaDTO {
   createdAt: ISODateTime;
 }
 
-/* ───────────── Channels ───────────── */
+/* ───────────── Channel manager ───────────── */
 
 export interface ChannelAdapterInfoDTO {
-  channel: ChannelCode;
+  channel: ChannelManagerCode;
   displayName: string;
-  availability: 'AVAILABLE' | 'REQUIRES_PARTNER_ACCESS';
   description: string;
   capabilities: {
     pushAvailability: boolean;
     pushRates: boolean;
     pushRestrictions: boolean;
+    /** Website / front-desk bookings are sent to the channel manager (booking details only, never payment data). */
+    pushReservations: boolean;
     receiveReservations: 'WEBHOOK' | 'PULL' | 'NONE';
     reconcile: boolean;
   };
-  credentialFields: { key: string; label: string; secret: boolean; required: boolean }[];
+  credentialFields: { key: string; label: string; secret: boolean; required: boolean; hint?: string }[];
+  /** How to obtain API access and what to configure on the channel manager's side. */
   accessNotes: string;
+  /** Label for the channel manager's room-type identifier in mappings. */
+  roomTypeLabel: string;
+  /** Label for the channel manager's property identifier. */
+  propertyCodeLabel: string;
 }
 
 export interface ChannelMappingDTO {
@@ -913,10 +928,13 @@ export interface ChannelConnectionDTO {
   name: string;
   status: ChannelConnectionStatus;
   propertyCode?: string;
+  /** False for connections whose adapter no longer exists (e.g. direct OTA drafts from before the channel-manager model). */
+  supported: boolean;
   settings: {
     pushAvailability: boolean;
     pushRates: boolean;
     pushRestrictions: boolean;
+    pushReservations: boolean;
     rateAdjustmentPercent: number;
     endpointUrl?: string;
     /** Selling OTA to attribute relayed reservations to when the sender does not say. */
@@ -929,11 +947,12 @@ export interface ChannelConnectionDTO {
     availabilityAt?: ISODateTime;
     ratesAt?: ISODateTime;
     reservationsAt?: ISODateTime;
+    reservationPushedAt?: ISODateTime;
     lastStatus?: SyncStatus;
     lastError?: string;
   };
   health: { consecutiveFailures: number; lastError?: string; lastErrorAt?: ISODateTime };
-  stats?: { bookings30d: number; revenue30d: number; failedEvents: number };
+  stats?: { bookings30d: number; revenue30d: number; failedEvents: number; pushed30d: number; failedPushes: number };
   createdAt: ISODateTime;
 }
 
@@ -966,6 +985,26 @@ export interface ChannelEventDTO {
   attempts: number;
   receivedAt: ISODateTime;
   processedAt?: ISODateTime;
+}
+
+/** A website / front-desk booking shared with the channel manager (latest state per booking). */
+export interface ChannelReservationPushDTO {
+  _id: Id;
+  connectionId: Id;
+  bookingId: Id;
+  bookingRef: string;
+  guestName: string;
+  checkIn: DateOnlyString;
+  checkOut: DateOnlyString;
+  status: ReservationPushStatus;
+  /** Last type sent (or about to be sent). */
+  type: ChannelEventType;
+  /** Monotonic per booking; lets the channel manager drop out-of-order updates. */
+  version: number;
+  attempts: number;
+  error?: string;
+  sentAt?: ISODateTime;
+  updatedAt: ISODateTime;
 }
 
 /* ───────────── Notifications & audit ───────────── */

@@ -14,7 +14,7 @@
 | M9 | Notifications & analytics | Outbox + email (SMTP) / WhatsApp (Cloud API) providers, staff in-app alerts, reminders; analytics module | Notification status visible; analytics tests |
 | M10 | Channel management | Adapter framework, connections, mappings, ARI push queue, inbound webhook inbox, reconciliation, sync logs, channel dashboard; generic signed-webhook adapter; partner adapters gated on access | Inbound OTA reservation and website booking draw from the same inventory (tested) |
 | M11 | Hardening | Load tests on booking contention, backup/restore drill, security review, error monitoring, deployment manifests | Runbook in `09-operations.md` |
-| M12 | OTA partner certification (external dependency) | Implement MakeMyTrip / Agoda / others once partner API access, specs and test credentials are granted; certification with each OTA | Each adapter passes the OTA's certification test plan |
+| M12 | Stayflexi channel manager | Two-way sync with Stayflexi: availability and website / front-desk bookings out (no payment data), OTA bookings in, echo detection; optional embedded Stayflexi booking engine; direct OTA adapters removed | A website booking closes the room in Stayflexi and an OTA booking closes it on the website (tested against a recorded endpoint); live once Stayflexi issues API access |
 
 ## Status (November 2026)
 
@@ -32,4 +32,4 @@
 | M9 Notifications & analytics | ✅ Done | Outbox with SMTP and WhatsApp Cloud API providers (skipped until configured), staff in-app inbox, reminders; occupancy/ADR/RevPAR/source/category/collections analytics |
 | M10 Channel management | ✅ Done (Generic API) | Tests: signed webhooks, duplicate delivery, modifications, stale versions, cancellations, overbooking alert + retry, ARI push to a live endpoint, partner gating |
 | M11 Hardening | 🟡 Partly | Contention test script (`load:contention`), lifecycle demo (`demo:lifecycle`), runbook and backup plan written. Still to do: load test at production scale, external security review, error-tracker wiring, building/running the Docker images (not possible in this environment) |
-| M12 OTA partner certification | ⏳ External | Needs partner access from each OTA (Agoda is the open route; see [06-ota-integration.md](06-ota-integration.md)) |
+| M12 Stayflexi channel manager | ✅ Built · ⏳ Stayflexi API access | Tests cover the full two-way flow against a fake endpoint; going live needs Stayflexi's API endpoint and key (see [06-ota-integration.md](06-ota-integration.md#68-connecting-stayflexi-checklist)) |

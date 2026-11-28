@@ -72,22 +72,28 @@ test.describe('admin: hotel set-up', () => {
     await expect(page.getByRole('button', { name: 'Publish' })).toBeDisabled();
   });
 
-  test('activates and tests the generic channel connection, and creates a new one', async ({ page }) => {
+  test('activates and tests the Stayflexi channel-manager connection, and connects another one', async ({ page }) => {
     await adminLogin(page);
     await page.goto('/channels');
-    await page.getByText('Channel manager relay').first().click();
+    await expect(page.getByRole('heading', { name: 'Channel manager', exact: true })).toBeVisible();
+    await expect(page.getByText('What Stayflexi receives')).toBeVisible();
+    await page.getByText('Manage', { exact: true }).first().click();
+    await expect(page.getByRole('heading', { name: 'Stayflexi', exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Activate' }).click();
     await expect(page.getByText('Active', { exact: true }).first()).toBeVisible();
     await page.getByRole('button', { name: 'Test' }).click();
-    await expect(page.getByText(/inbound-only|accepted/i).first()).toBeVisible();
+    await expect(page.getByText(/ready to receive|accepted/i).first()).toBeVisible();
+    await page.getByRole('tab', { name: /bookings sent/i }).click();
+    await expect(page.getByText('Bookings sent', { exact: true }).first()).toBeVisible();
     await page.getByRole('button', { name: 'Pause' }).click();
     await expect(page.getByText('Paused', { exact: true }).first()).toBeVisible();
 
     await page.goto('/channels');
-    await page.getByRole('button', { name: 'Add connection' }).click();
+    await page.getByRole('button', { name: /add another channel manager/i }).click();
     const dialog = page.getByRole('dialog');
+    await dialog.getByRole('radio', { name: /other channel manager/i }).click();
     await dialog.getByLabel('Name').fill(`E2E relay ${tag()}`);
-    await dialog.getByRole('button', { name: 'Create draft' }).click();
+    await dialog.getByRole('button', { name: 'Create connection' }).click();
     const secret = page.getByRole('dialog', { name: /webhook secret/i });
     await expect(secret).toBeVisible();
     await secret.getByRole('button', { name: 'I have stored it' }).click();

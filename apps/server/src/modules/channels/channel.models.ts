@@ -4,18 +4,20 @@ import {
   CHANNEL_CONNECTION_STATUSES,
   CHANNEL_EVENT_STATUSES,
   CHANNEL_EVENT_TYPES,
+  RESERVATION_PUSH_STATUSES,
   SYNC_OPERATIONS,
   SYNC_STATUSES,
   type ChannelCode,
   type ChannelConnectionStatus,
   type ChannelEventStatus,
   type ChannelEventType,
+  type ReservationPushStatus,
   type SyncOperation,
   type SyncStatus,
 } from '@hms/shared';
 import type { EncryptedBlob } from '@/core/crypto';
 
-/* ───────── Connection (one per OTA account / property) ───────── */
+/* ───────── Connection (one per channel manager account / property) ───────── */
 
 export interface ChannelMapping {
   categoryId: Types.ObjectId;
@@ -36,13 +38,15 @@ export interface ChannelConnectionDoc {
     pushAvailability: boolean;
     pushRates: boolean;
     pushRestrictions: boolean;
+    /** Send website / front-desk bookings to the channel manager (booking details only, never payment data). */
+    pushReservations: boolean;
     rateAdjustmentPercent: number;
     endpointUrl?: string;
     /** Attribute bookings to this OTA when the sender does not say (e.g. a channel manager relaying MMT). */
     defaultSourceChannel?: ChannelCode;
   };
   mappings: ChannelMapping[];
-  lastSync: { availabilityAt?: Date; ratesAt?: Date; reservationsAt?: Date; lastStatus?: SyncStatus; lastError?: string };
+  lastSync: { availabilityAt?: Date; ratesAt?: Date; reservationsAt?: Date; reservationPushedAt?: Date; lastStatus?: SyncStatus; lastError?: string };
   health: { consecutiveFailures: number; lastError?: string; lastErrorAt?: Date };
   createdBy?: { userId?: string; name: string };
   createdAt: Date;
@@ -61,6 +65,7 @@ const connectionSchema = new Schema<ChannelConnectionDoc>(
       pushAvailability: { type: Boolean, default: true },
       pushRates: { type: Boolean, default: true },
       pushRestrictions: { type: Boolean, default: true },
+      pushReservations: { type: Boolean, default: true },
       rateAdjustmentPercent: { type: Number, default: 0 },
       endpointUrl: String,
       defaultSourceChannel: { type: String, enum: CHANNEL_CODES },
@@ -74,7 +79,7 @@ const connectionSchema = new Schema<ChannelConnectionDoc>(
         active: { type: Boolean, default: true },
       },
     ],
-    lastSync: { availabilityAt: Date, ratesAt: Date, reservationsAt: Date, lastStatus: String, lastError: String },
+    lastSync: { availabilityAt: Date, ratesAt: Date, reservationsAt: Date, reservationPushedAt: Date, lastStatus: String, lastError: String },
     health: { consecutiveFailures: { type: Number, default: 0 }, lastError: String, lastErrorAt: Date },
     createdBy: { _id: false, userId: String, name: String },
   },
@@ -193,3 +198,53 @@ const ariQueueSchema = new Schema<ChannelAriQueueDoc>(
 ariQueueSchema.index({ connectionId: 1 }, { unique: true });
 
 export const ChannelAriQueue = model<ChannelAriQueueDoc>('ChannelAriQueue', ariQueueSchema, 'channelAriQueue');
+
+/* ───────── Outbound reservations (latest state per connection + booking) ───────── */
+
+export interface ChannelReservationPushDoc {
+  _id: Types.ObjectId;
+  connectionId: Types.ObjectId;
+  bookingId: Types.ObjectId;
+  bookingRef: string;
+  guestName: string;
+  checkIn: string;
+  checkOut: string;
+  status: ReservationPushStatus;
+  type: ChannelEventType;
+  /** Incremented on every send; the channel manager can drop out-of-order updates. */
+  version: number;
+  /** Hash of the last snapshot sent, so unchanged bookings are not re-sent. */
+  hash?: string;
+  attempts: number;
+  error?: string;
+  sentAt?: Date;
+  /** Short exclusive lease so two workers never send the same booking concurrently. */
+  lockedUntil?: Date;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const reservationPushSchema = new Schema<ChannelReservationPushDoc>(
+  {
+    connectionId: { type: Schema.Types.ObjectId, required: true },
+    bookingId: { type: Schema.Types.ObjectId, required: true },
+    bookingRef: { type: String, required: true },
+    guestName: { type: String, default: '' },
+    checkIn: String,
+    checkOut: String,
+    status: { type: String, enum: RESERVATION_PUSH_STATUSES, default: 'PENDING' },
+    type: { type: String, enum: CHANNEL_EVENT_TYPES, default: 'RESERVATION_NEW' },
+    version: { type: Number, default: 0 },
+    hash: String,
+    attempts: { type: Number, default: 0 },
+    error: String,
+    sentAt: Date,
+    lockedUntil: Date,
+  },
+  { timestamps: true, versionKey: false },
+);
+reservationPushSchema.index({ connectionId: 1, bookingId: 1 }, { unique: true });
+reservationPushSchema.index({ connectionId: 1, status: 1, updatedAt: -1 });
+reservationPushSchema.index({ bookingId: 1 });
+
+export const ChannelReservationPush = model<ChannelReservationPushDoc>('ChannelReservationPush', reservationPushSchema, 'channelReservationPushes');

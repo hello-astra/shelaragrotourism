@@ -1,5 +1,4 @@
-import type { ChannelAdapterInfoDTO, ChannelCode, ChannelEventType, DateOnly } from '@hms/shared';
-import { AppError } from '@/core/errors';
+import type { BookingStatus, ChannelAdapterInfoDTO, ChannelCode, ChannelEventType, ChannelManagerCode, DateOnly } from '@hms/shared';
 import type { ChannelConnectionDoc } from '../channel.models';
 
 /** One night of availability, rate and restrictions for a mapped room type. */
@@ -46,6 +45,11 @@ export interface NormalizedReservation {
   version?: string;
   /** Original selling channel when the sender relays for several OTAs. */
   sourceChannel?: ChannelCode;
+  /**
+   * This system's booking ref when the channel manager reports a reservation that we pushed to it
+   * (an echo). Such events never create a second booking.
+   */
+  externalRef?: string;
   checkIn: DateOnly;
   checkOut: DateOnly;
   guest: { name: string; email?: string; phone?: string };
@@ -64,6 +68,30 @@ export interface NormalizedReservation {
   cancellationFee?: number;
 }
 
+/**
+ * A website or front-desk booking shared with the channel manager so the room is closed on
+ * every OTA. Deliberately carries NO money: no amounts, payment method, payment status or
+ * references — payments stay with the website.
+ */
+export interface OutboundReservation {
+  /** Unique per booking version (`{ref}:v{version}`): the channel manager can de-duplicate on it. */
+  eventId: string;
+  type: ChannelEventType;
+  reservation: {
+    /** This system's booking ref. */
+    id: string;
+    version: number;
+    source: 'WEBSITE' | 'FRONT_DESK';
+    status: BookingStatus;
+    checkIn: DateOnly;
+    checkOut: DateOnly;
+    guest: { name: string; phone?: string; email?: string };
+    rooms: { roomTypeCode: string; ratePlanCode?: string; adults: number; children: number }[];
+    specialRequests?: string;
+    createdAt: string;
+  };
+}
+
 export interface WebhookRequest {
   headers: Record<string, string | undefined>;
   rawBody: Buffer;
@@ -75,11 +103,13 @@ export interface AdapterContext {
 }
 
 export interface ChannelAdapter extends Omit<ChannelAdapterInfoDTO, 'channel'> {
-  channel: ChannelCode;
+  channel: ChannelManagerCode;
   /** Optional channel limits used to chunk ARI pushes. */
   limits?: { maxDaysAhead?: number; maxDaysPerRequest?: number };
   testConnection(ctx: AdapterContext): Promise<{ ok: boolean; message: string }>;
   pushAri(ctx: AdapterContext, updates: AriUpdate[], opts: AriPushOptions): Promise<PushResult>;
+  /** Sends one website / front-desk booking (new, modified or cancelled) to the channel manager. */
+  pushReservation?(ctx: AdapterContext, reservation: OutboundReservation): Promise<void>;
   /** Verifies authenticity and parses an inbound webhook into reservations. */
   parseWebhook?(ctx: AdapterContext, req: WebhookRequest): Promise<NormalizedReservation[]>;
   /** Pull-model channels: reservations changed since `since`. */
@@ -98,10 +128,3 @@ export class ChannelTransientError extends Error {
     this.name = 'ChannelTransientError';
   }
 }
-
-export const partnerAccessRequired = (displayName: string) =>
-  new AppError(
-    503,
-    'CHANNEL_REQUIRES_PARTNER_ACCESS',
-    `${displayName} connectivity is not available: it requires approved partner API access, specifications and credentials from ${displayName}. Until then, record ${displayName} bookings manually or relay them through your channel manager using the Generic API connection.`,
-  );

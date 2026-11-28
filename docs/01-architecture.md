@@ -6,9 +6,9 @@
 |---|---|
 | Replace the Excel booking register without losing its concepts | Booking register + monthly summary are first-class reports; cash ("Balance with Kaka") and bank collections are separate ledgers built from payment transactions. |
 | Never double-sell a room, whatever the channel | All availability decisions happen on the server, inside MongoDB transactions, against a per-category/per-night inventory ledger guarded by conditional updates and unique indexes. |
-| Website, admin and OTA bookings share one inventory | One booking engine service is the only code path that consumes or releases inventory. Website, admin and OTA adapters all call it. |
+| Website, admin and OTA bookings share one inventory | One booking engine service is the only code path that consumes or releases inventory. Website, admin and channel-manager (Stayflexi) bookings all call it. |
 | Grow from one hotel's Excel sheet to many OTA connections | Modular monolith with queue-backed background work; stateless API nodes; Redis for queues, rate limits and Socket.IO fan-out. |
-| Honest integrations | OTA connectivity is an adapter layer. Adapters for partner-only APIs (MakeMyTrip, Agoda, …) are registered as *requires partner access* and refuse to activate until a real implementation and credentials exist. |
+| OTAs through the channel manager | OTAs only grant API access to channel managers, so the system connects to Stayflexi (two-way: bookings and availability out, OTA bookings in) and never to an OTA directly. Payment data is never shared. |
 
 ## 1.2 Component view
 

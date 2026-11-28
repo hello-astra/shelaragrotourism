@@ -9,7 +9,10 @@ import {
   type ChannelCode,
   type ChannelConnectionDTO,
   type ChannelConnectionStatus,
+  type ChannelEventType,
+  type ChannelReservationPushDTO,
   type DateOnly,
+  type ReservationPushStatus,
   type SyncOperation,
   type SyncStatus,
 } from '@hms/shared';
@@ -20,7 +23,7 @@ import { AppError, badRequest, conflict, isAppError, notFound, unprocessable } f
 import { logger } from '@/core/logger';
 import { enqueue, registerJobHandler } from '@/jobs/queue';
 import { writeAudit } from '@/modules/audit/audit.service';
-import { Booking } from '@/modules/bookings/booking.model';
+import { Booking, type BookingDoc } from '@/modules/bookings/booking.model';
 import { addRoom, cancelBooking, changeDates, createBooking, removeRoom, updateGuest, updatePricing } from '@/modules/bookings/booking.service';
 import { availableOf, readInventory } from '@/modules/inventory/inventory.service';
 import { notifyStaff } from '@/modules/notifications/notifications.service';
@@ -29,14 +32,19 @@ import { RoomCategory, type RoomCategoryDoc } from '@/modules/rooms/rooms.models
 import { getSettings, hotelToday } from '@/modules/settings/settings.service';
 import { publish, subscribe } from '@/realtime/events';
 import { getAdapter } from './adapters/registry';
-import { ChannelTransientError, type AdapterContext, type AriUpdate, type ChannelAdapter, type NormalizedReservation, type WebhookRequest } from './adapters/types';
-import { ChannelAriQueue, ChannelConnection, ChannelEvent, ChannelSyncLog, type ChannelConnectionDoc } from './channel.models';
+import { ChannelTransientError, type AdapterContext, type AriUpdate, type ChannelAdapter, type NormalizedReservation, type OutboundReservation, type WebhookRequest } from './adapters/types';
+import { ChannelAriQueue, ChannelConnection, ChannelEvent, ChannelReservationPush, ChannelSyncLog, type ChannelConnectionDoc, type ChannelReservationPushDoc } from './channel.models';
 
 /* ═════════════ Connections ═════════════ */
 
 function requireAdapter(channel: ChannelCode): ChannelAdapter {
   const adapter = getAdapter(channel);
-  if (!adapter) throw badRequest('NO_ADAPTER', `There is no integration adapter for ${channel}`);
+  if (!adapter) {
+    throw badRequest(
+      'NO_ADAPTER',
+      `${channel} is not a channel manager. OTAs are connected through your channel manager (Stayflexi), not directly — delete this connection and manage the OTA in Stayflexi.`,
+    );
+  }
   return adapter;
 }
 
@@ -60,14 +68,16 @@ export async function toConnectionDTO(conn: ChannelConnectionDoc, withStats = fa
   let stats: ChannelConnectionDTO['stats'];
   if (withStats) {
     const since = new Date(Date.now() - 30 * 86_400_000);
-    const [agg, failedEvents] = await Promise.all([
+    const [agg, failedEvents, pushed30d, failedPushes] = await Promise.all([
       Booking.aggregate<{ n: number; revenue: number }>([
         { $match: { 'channelRef.connectionId': conn._id, createdAt: { $gte: since }, status: { $ne: 'CANCELLED' } } },
         { $group: { _id: null, n: { $sum: 1 }, revenue: { $sum: '$pricing.grandTotal' } } },
       ]),
       ChannelEvent.countDocuments({ connectionId: conn._id, status: 'FAILED' }),
+      ChannelReservationPush.countDocuments({ connectionId: conn._id, status: 'SENT', sentAt: { $gte: since } }),
+      ChannelReservationPush.countDocuments({ connectionId: conn._id, status: 'FAILED' }),
     ]);
-    stats = { bookings30d: agg[0]?.n ?? 0, revenue30d: agg[0]?.revenue ?? 0, failedEvents };
+    stats = { bookings30d: agg[0]?.n ?? 0, revenue30d: agg[0]?.revenue ?? 0, failedEvents, pushed30d, failedPushes };
   }
   return {
     _id: String(conn._id),
@@ -75,7 +85,8 @@ export async function toConnectionDTO(conn: ChannelConnectionDoc, withStats = fa
     name: conn.name,
     status: conn.status,
     propertyCode: conn.propertyCode,
-    settings: conn.settings,
+    supported: Boolean(getAdapter(conn.channel)),
+    settings: { ...conn.settings, pushReservations: conn.settings.pushReservations ?? true },
     mappings: conn.mappings.map((m) => ({
       categoryId: String(m.categoryId),
       categoryName: names.get(String(m.categoryId)),
@@ -89,6 +100,7 @@ export async function toConnectionDTO(conn: ChannelConnectionDoc, withStats = fa
       availabilityAt: conn.lastSync?.availabilityAt?.toISOString(),
       ratesAt: conn.lastSync?.ratesAt?.toISOString(),
       reservationsAt: conn.lastSync?.reservationsAt?.toISOString(),
+      reservationPushedAt: conn.lastSync?.reservationPushedAt?.toISOString(),
       lastStatus: conn.lastSync?.lastStatus,
       lastError: conn.lastSync?.lastError,
     },
@@ -130,10 +142,19 @@ export async function createConnection(
     status: 'DRAFT',
     credentials: Object.keys(credentials).length ? encryptJson(credentials) : null,
     credentialKeys: Object.keys(credentials),
-    settings: { rateAdjustmentPercent: settings.channels.defaultRateAdjustmentPercent, ...input.settings },
+    // Channel-manager defaults: share bookings and availability; rates and restrictions stay managed
+    // in the channel manager unless switched on.
+    settings: {
+      pushAvailability: adapter.capabilities.pushAvailability,
+      pushReservations: adapter.capabilities.pushReservations,
+      pushRates: false,
+      pushRestrictions: false,
+      rateAdjustmentPercent: settings.channels.defaultRateAdjustmentPercent,
+      ...input.settings,
+    },
     createdBy: { userId: actor.userId, name: actor.name },
   });
-  await writeAudit({ actor, action: 'channel.connection_created', entityType: 'ChannelConnection', entityId: String(conn._id), entityRef: conn.name, summary: `Created ${adapter.displayName} connection "${conn.name}"` });
+  await writeAudit({ actor, action: 'channel.connection_created', entityType: 'ChannelConnection', entityId: String(conn._id), entityRef: conn.name, summary: `Created ${adapter.displayName} channel-manager connection "${conn.name}"` });
   return { connection: await toConnectionDTO(conn.toObject()), generatedSecret };
 }
 
@@ -188,9 +209,8 @@ export async function setMappings(id: string, mappings: { categoryId: string; ot
 
 export async function setConnectionStatus(id: string, status: ChannelConnectionStatus, actor: Actor) {
   const conn = await loadConnection(id);
-  const adapter = requireAdapter(conn.channel);
   if (status === 'ACTIVE') {
-    if (adapter.availability !== 'AVAILABLE') throw new AppError(503, 'CHANNEL_REQUIRES_PARTNER_ACCESS', `${adapter.displayName} cannot be activated: ${adapter.accessNotes}`);
+    requireAdapter(conn.channel);
     if (!conn.mappings.some((m) => m.active)) throw unprocessable('NO_MAPPINGS', 'Map at least one room category before activating');
   }
   await ChannelConnection.updateOne({ _id: conn._id }, { $set: { status, ...(status === 'ACTIVE' ? { 'health.consecutiveFailures': 0 } : {}) } });
@@ -206,6 +226,7 @@ export async function deleteConnection(id: string, actor: Actor) {
   }
   await ChannelConnection.deleteOne({ _id: conn._id });
   await ChannelAriQueue.deleteOne({ connectionId: conn._id });
+  await ChannelReservationPush.deleteMany({ connectionId: conn._id });
   await writeAudit({ actor, action: 'channel.connection_deleted', entityType: 'ChannelConnection', entityId: id, entityRef: conn.name, summary: `Deleted connection "${conn.name}"` });
 }
 
@@ -347,15 +368,22 @@ async function runPendingAriPush(connectionId: string): Promise<void> {
 
 registerJobHandler<{ connectionId: string }>('channels', 'ari-push', (data) => runPendingAriPush(data.connectionId));
 
-/** Inventory/rate changes → debounced ARI pushes to every active connection mapping those categories. */
+/**
+ * Two-way sync wiring:
+ * inventory / rate changes → debounced availability pushes to every active channel manager;
+ * website / front-desk bookings created or changed → debounced reservation pushes.
+ */
 export function wireChannelSync(): void {
   subscribe('inventory.changed', async (event) => {
     const conns = await ChannelConnection.find({ status: 'ACTIVE', 'mappings.categoryId': { $in: event.categoryIds.map((id) => new Types.ObjectId(id)) } }, { _id: 1, channel: 1 }).lean();
     for (const c of conns) {
-      if (getAdapter(c.channel)?.availability !== 'AVAILABLE') continue;
+      if (!getAdapter(c.channel)) continue;
       await scheduleAriPush(String(c._id), event.categoryIds, event.from, event.to);
     }
   });
+  subscribe('booking.created', (event) => scheduleReservationPush(event.bookingId));
+  subscribe('booking.updated', (event) => scheduleReservationPush(event.bookingId));
+  subscribe('booking.status', (event) => scheduleReservationPush(event.bookingId));
 }
 
 /* ═════════════ Inbound reservations ═════════════ */
@@ -397,9 +425,36 @@ function channelNightly(r: NormalizedReservation, nights: DateOnly[]): ({ date: 
   return null;
 }
 
+/** Bookings this system shares with the channel manager. OTA bookings already live there; imports are history. */
+const PUSHABLE_SOURCES: BookingDoc['source'][] = ['WEBSITE', 'ADMIN'];
+
+/**
+ * The channel manager reporting a website / front-desk booking that we pushed to it. An echo that
+ * matches our booking is ignored. A real change made on the channel manager's side is not applied
+ * automatically (the booking, its payments and the guest's guarantee are managed here): it fails
+ * with OWN_BOOKING_CHANGED so staff review it, and their change here is then pushed back.
+ */
+async function handleOwnBookingEcho(conn: ChannelConnectionDoc, r: NormalizedReservation): Promise<{ bookingId: string; bookingRef: string; ignored: true } | null> {
+  const refs = [...new Set([r.externalRef, r.otaReservationId].filter((x): x is string => Boolean(x)))];
+  const own = await Booking.findOne({ ref: { $in: refs }, source: { $in: PUSHABLE_SOURCES } }, { ref: 1, source: 1, status: 1, checkIn: 1, checkOut: 1, rooms: 1 }).lean();
+  if (!own) return null;
+  const cancelledThere = r.type === 'RESERVATION_CANCELLED';
+  const cancelledHere = own.status === 'CANCELLED' || own.status === 'NO_SHOW';
+  const sameStay = own.checkIn === r.checkIn && own.checkOut === r.checkOut && own.rooms.length === r.rooms.length;
+  if (cancelledThere === cancelledHere && (cancelledHere || sameStay)) return { bookingId: String(own._id), bookingRef: own.ref, ignored: true };
+  const change = cancelledThere ? 'a cancellation' : cancelledHere ? 'the booking as active, but it is cancelled here' : `${r.checkIn} → ${r.checkOut}, ${r.rooms.length} room(s)`;
+  throw unprocessable(
+    'OWN_BOOKING_CHANGED',
+    `${conn.name} reports ${change} for ${own.ref}, a ${own.source === 'WEBSITE' ? 'website' : 'front-desk'} booking managed here. It was not applied automatically: review the booking and make the change here if it is intended — ${conn.name} is then updated.`,
+  );
+}
+
 async function applyReservation(conn: ChannelConnectionDoc, r: NormalizedReservation): Promise<{ bookingId: string; bookingRef: string; ignored?: boolean }> {
+  const echo = await handleOwnBookingEcho(conn, r);
+  if (echo) return echo;
   const actor = channelActor(String(conn._id), `${conn.name} (${conn.channel})`);
-  const channel: ChannelCode = r.sourceChannel ?? conn.settings.defaultSourceChannel ?? conn.channel;
+  // "DIRECT" from a channel manager means its own booking engine or front desk, not an OTA.
+  const channel: ChannelCode = r.sourceChannel === 'DIRECT' ? conn.channel : (r.sourceChannel ?? conn.settings.defaultSourceChannel ?? conn.channel);
   const existing = await Booking.findOne({ channel, 'channelRef.otaReservationId': r.otaReservationId }).lean();
 
   if (r.type === 'RESERVATION_CANCELLED') {
@@ -429,7 +484,7 @@ async function applyReservation(conn: ChannelConnectionDoc, r: NormalizedReserva
         otaCommission: commission,
         status: 'CONFIRMED',
         rateAdjustmentPercent: conn.settings.rateAdjustmentPercent,
-        remark: r.paymentModel ? `Payment model: ${r.paymentModel === 'OTA_COLLECT' ? 'prepaid to OTA (expect OTA payout)' : 'pay at hotel'}` : undefined,
+        remark: r.paymentModel ? `Payment model: ${r.paymentModel === 'OTA_COLLECT' ? 'prepaid to the OTA (expect the OTA payout)' : 'pay at hotel'}` : undefined,
         idempotencyKey: `ota:${channel}:${r.otaReservationId}`,
       },
       actor,
@@ -571,8 +626,10 @@ export async function testConnection(connectionId: string) {
 /** What needs attention for a connection: failed inbound events, pending ARI and recent bookings. */
 export async function reconciliationReport(connectionId: string) {
   const conn = await loadConnection(connectionId);
-  const [failed, pendingAri, recentBookings, lastLogs] = await Promise.all([
+  const [failed, failedPushes, pendingPushes, pendingAri, recentBookings, lastLogs] = await Promise.all([
     ChannelEvent.find({ connectionId: conn._id, status: 'FAILED' }).sort({ receivedAt: -1 }).limit(100).lean(),
+    ChannelReservationPush.find({ connectionId: conn._id, status: 'FAILED' }).sort({ updatedAt: -1 }).limit(100).lean(),
+    ChannelReservationPush.countDocuments({ connectionId: conn._id, status: 'PENDING' }),
     ChannelAriQueue.findOne({ connectionId: conn._id }).lean(),
     Booking.find({ 'channelRef.connectionId': conn._id }, { ref: 1, guest: 1, checkIn: 1, checkOut: 1, status: 1, channelRef: 1, 'pricing.grandTotal': 1 }).sort({ createdAt: -1 }).limit(50).lean(),
     ChannelSyncLog.find({ connectionId: conn._id }).sort({ startedAt: -1 }).limit(20).lean(),
@@ -582,10 +639,230 @@ export async function reconciliationReport(connectionId: string) {
     connection: await toConnectionDTO(conn),
     pullReconciliationSupported: Boolean(adapter?.fetchReservations),
     failedEvents: failed,
+    failedPushes: failedPushes.map(toPushDTO),
+    pendingPushes,
     pendingAri,
     recentBookings,
     lastLogs,
   };
+}
+
+/* ═════════════ Outbound reservations (website / front desk → channel manager) ═════════════ */
+
+const PUSH_LEASE_MS = 60_000;
+const isCancelled = (status: BookingDoc['status']) => status === 'CANCELLED' || status === 'NO_SHOW';
+
+export function toPushDTO(p: ChannelReservationPushDoc): ChannelReservationPushDTO {
+  return {
+    _id: String(p._id),
+    connectionId: String(p.connectionId),
+    bookingId: String(p.bookingId),
+    bookingRef: p.bookingRef,
+    guestName: p.guestName,
+    checkIn: p.checkIn,
+    checkOut: p.checkOut,
+    status: p.status,
+    type: p.type,
+    version: p.version,
+    attempts: p.attempts,
+    error: p.error,
+    sentAt: p.sentAt?.toISOString(),
+    updatedAt: p.updatedAt.toISOString(),
+  };
+}
+
+/** Records the booking as pending for one connection and queues a (debounced) send. */
+async function queueReservationPush(connectionId: Types.ObjectId, booking: Pick<BookingDoc, '_id' | 'ref' | 'guest' | 'checkIn' | 'checkOut'>, delayMs: number): Promise<void> {
+  await ChannelReservationPush.updateOne(
+    { connectionId, bookingId: booking._id },
+    {
+      $set: { bookingRef: booking.ref, guestName: booking.guest.name, checkIn: booking.checkIn, checkOut: booking.checkOut, status: 'PENDING' },
+      $setOnInsert: { type: 'RESERVATION_NEW', version: 0, attempts: 0 },
+    },
+    { upsert: true },
+  );
+  const window = Math.max(1000, delayMs);
+  await enqueue(
+    'channels',
+    'reservation-push',
+    { connectionId: String(connectionId), bookingId: String(booking._id) },
+    { jobId: `resv:${connectionId}:${booking._id}:${Math.floor(Date.now() / window)}`, delayMs, attempts: 8, backoffMs: 30_000 },
+  );
+}
+
+/**
+ * A website or front-desk booking was created or changed: share it with every active channel
+ * manager so the room is closed on all OTAs, whatever its payment status. OTA bookings (they came
+ * from the channel manager) and imported history are never sent back.
+ */
+export async function scheduleReservationPush(bookingId: string): Promise<void> {
+  if (!Types.ObjectId.isValid(bookingId)) return;
+  const booking = await Booking.findById(bookingId, { ref: 1, source: 1, status: 1, guest: 1, checkIn: 1, checkOut: 1 }).lean();
+  if (!booking || !PUSHABLE_SOURCES.includes(booking.source)) return;
+  const conns = await ChannelConnection.find({ status: 'ACTIVE', 'settings.pushReservations': { $ne: false } }, { _id: 1, channel: 1 }).lean();
+  if (!conns.length) return;
+  const delayMs = (await getSettings()).channels.ariPushDebounceSeconds * 1000;
+  for (const c of conns) {
+    const adapter = getAdapter(c.channel);
+    if (!adapter?.pushReservation || !adapter.capabilities.pushReservations) continue;
+    // A booking cancelled before it was ever shared has nothing to cancel on the other side.
+    if (isCancelled(booking.status) && !(await ChannelReservationPush.exists({ connectionId: c._id, bookingId: booking._id, sentAt: { $exists: true } }))) continue;
+    await queueReservationPush(c._id, booking, delayMs);
+  }
+}
+
+/**
+ * Sends the booking's current state (NEW the first time, then MODIFIED, CANCELLED once cancelled).
+ * Unchanged snapshots are not re-sent. Throws transient errors so the queue retries.
+ */
+export async function runReservationPush(connectionId: string, bookingId: string, attempt = 1): Promise<{ status: ReservationPushStatus; type?: ChannelEventType; error?: string }> {
+  const now = new Date();
+  const claim = await ChannelReservationPush.findOneAndUpdate(
+    { connectionId: new Types.ObjectId(connectionId), bookingId: new Types.ObjectId(bookingId), $or: [{ lockedUntil: null }, { lockedUntil: { $lt: now } }] },
+    { $set: { lockedUntil: new Date(now.getTime() + PUSH_LEASE_MS) } },
+    { new: true },
+  ).lean();
+  if (!claim) {
+    if (!(await ChannelReservationPush.exists({ connectionId, bookingId }))) return { status: 'SKIPPED' };
+    throw new ChannelTransientError('This booking is being sent by another worker');
+  }
+  const finish = async (set: Record<string, unknown>, opts: { clearError?: boolean; countAttempt?: boolean } = {}) => {
+    await ChannelReservationPush.updateOne(
+      { _id: claim._id },
+      { $set: set, $unset: { lockedUntil: 1, ...(opts.clearError ? { error: 1 } : {}) }, ...(opts.countAttempt ? { $inc: { attempts: 1 } } : {}) },
+    );
+  };
+  try {
+    const conn = await loadConnection(connectionId, true);
+    const adapter = getAdapter(conn.channel);
+    const booking = await Booking.findById(bookingId).lean();
+    if (!booking || conn.status !== 'ACTIVE' || conn.settings.pushReservations === false || !adapter?.pushReservation) {
+      const reason = !booking ? 'The booking no longer exists' : conn.status !== 'ACTIVE' ? 'The connection is not active' : 'Booking sharing is switched off for this connection';
+      await finish({ status: 'SKIPPED', error: reason });
+      return { status: 'SKIPPED', error: reason };
+    }
+    if (isCancelled(booking.status) && !claim.sentAt) {
+      await finish({ status: 'SKIPPED', error: 'Cancelled before it was shared' });
+      return { status: 'SKIPPED' };
+    }
+    const type: ChannelEventType = isCancelled(booking.status) ? 'RESERVATION_CANCELLED' : claim.sentAt ? 'RESERVATION_MODIFIED' : 'RESERVATION_NEW';
+
+    const mappedLines = booking.rooms.map((line) => ({ line, mapping: conn.mappings.find((m) => m.active && String(m.categoryId) === String(line.categoryId)) }));
+    const unmapped = [...new Set(mappedLines.filter((x) => !x.mapping).map((x) => x.line.categoryName))];
+    const rooms = mappedLines
+      .filter((x) => x.mapping)
+      .map(({ line, mapping }) => ({ roomTypeCode: mapping!.otaRoomTypeCode, ratePlanCode: mapping!.otaRatePlanCode, adults: line.adults, children: line.children }));
+    if (!rooms.length && type !== 'RESERVATION_CANCELLED') {
+      const error = `Not mapped: ${unmapped.join(', ')}. Map the room categor${unmapped.length === 1 ? 'y' : 'ies'}, then retry.`;
+      await finish({ status: 'FAILED', error, type }, { countAttempt: true });
+      await logSync(conn, { direction: 'OUTBOUND', operation: 'PUSH_RESERVATION', status: 'FAILED', items: 1, summary: `${type} ${booking.ref}`, error, startedAt: now, attempt });
+      return { status: 'FAILED', type, error };
+    }
+
+    // Booking details only: no amounts, payment method, payment status or references.
+    const snapshot = {
+      status: booking.status,
+      checkIn: booking.checkIn,
+      checkOut: booking.checkOut,
+      guest: { name: booking.guest.name, ...(booking.guest.phone ? { phone: booking.guest.phone } : {}), ...(booking.guest.email ? { email: booking.guest.email } : {}) },
+      rooms,
+      ...(booking.specialRequests ? { specialRequests: booking.specialRequests } : {}),
+    };
+    // The snapshot carries the status, so cancellation changes the hash; the message type is derived.
+    const hash = crypto.createHash('sha256').update(JSON.stringify(snapshot)).digest('hex');
+    if (claim.sentAt && claim.hash === hash) {
+      await finish({ status: 'SENT' }, { clearError: true });
+      return { status: 'SENT', type };
+    }
+    const version = claim.version + 1;
+    const message: OutboundReservation = {
+      eventId: `${booking.ref}:v${version}`,
+      type,
+      reservation: { id: booking.ref, version, source: booking.source === 'WEBSITE' ? 'WEBSITE' : 'FRONT_DESK', ...snapshot, createdAt: booking.createdAt.toISOString() },
+    };
+    const startedAt = new Date();
+    try {
+      await adapter.pushReservation({ connection: conn, credentials: decryptJson<Record<string, string>>(conn.credentials) ?? {} }, message);
+    } catch (err) {
+      const error = (err as Error).message;
+      await finish({ status: 'FAILED', error, type }, { countAttempt: true });
+      await recordHealth(conn, false, error);
+      await logSync(conn, { direction: 'OUTBOUND', operation: 'PUSH_RESERVATION', status: 'FAILED', items: 1, summary: `${type} ${booking.ref}`, error, startedAt, attempt });
+      if (err instanceof ChannelTransientError || !isAppError(err)) throw err;
+      return { status: 'FAILED', type, error };
+    }
+    await finish({ status: 'SENT', type, version, hash, sentAt: new Date() }, { clearError: true, countAttempt: true });
+    await ChannelConnection.updateOne({ _id: conn._id }, { $set: { 'lastSync.reservationPushedAt': new Date() } });
+    await recordHealth(conn, true);
+    await logSync(conn, {
+      direction: 'OUTBOUND',
+      operation: 'PUSH_RESERVATION',
+      status: unmapped.length ? 'PARTIAL' : 'SUCCESS',
+      items: 1,
+      summary: `${type.replace('RESERVATION_', '').toLowerCase()} ${booking.ref} (v${version})${unmapped.length ? ` · not mapped: ${unmapped.join(', ')}` : ''}`,
+      startedAt,
+      attempt,
+    });
+    return { status: 'SENT', type };
+  } catch (err) {
+    await ChannelReservationPush.updateOne({ _id: claim._id }, { $unset: { lockedUntil: 1 } });
+    throw err;
+  }
+}
+
+registerJobHandler<{ connectionId: string; bookingId: string }>('channels', 'reservation-push', async (data) => {
+  await runReservationPush(data.connectionId, data.bookingId);
+});
+
+/** Staff retry from the dashboard: sends now and reports the outcome. */
+export async function retryReservationPush(pushId: string): Promise<ChannelReservationPushDTO> {
+  const push = await ChannelReservationPush.findById(pushId).lean();
+  if (!push) throw notFound('Booking share');
+  await ChannelReservationPush.updateOne({ _id: push._id }, { $set: { status: 'PENDING' }, $unset: { lockedUntil: 1 } });
+  try {
+    await runReservationPush(String(push.connectionId), String(push.bookingId));
+  } catch (err) {
+    // Transient failures are recorded on the push; the dashboard shows the stored error.
+    if (!(err instanceof ChannelTransientError) && isAppError(err)) throw err;
+  }
+  return toPushDTO((await ChannelReservationPush.findById(push._id).lean())!);
+}
+
+/**
+ * Shares every current and upcoming website / front-desk booking that has not been sent yet — for
+ * the first sync after connecting. Bookings already entered by hand in the channel manager would
+ * be duplicated there, which is why this is an explicit action rather than automatic.
+ */
+export async function pushUpcomingReservations(connectionId: string, actor: Actor): Promise<{ queued: number }> {
+  const conn = await loadConnection(connectionId);
+  const adapter = requireAdapter(conn.channel);
+  if (conn.status !== 'ACTIVE') throw unprocessable('CONNECTION_INACTIVE', 'Activate the connection first');
+  if (conn.settings.pushReservations === false || !adapter.pushReservation) throw unprocessable('PUSH_DISABLED', 'Booking sharing is switched off for this connection');
+  const today = await hotelToday();
+  const sent = await ChannelReservationPush.distinct('bookingId', { connectionId: conn._id, sentAt: { $exists: true } });
+  const bookings = await Booking.find(
+    { source: { $in: PUSHABLE_SOURCES }, status: { $in: ['PENDING', 'CONFIRMED', 'CHECKED_IN'] }, checkOut: { $gt: today }, _id: { $nin: sent } },
+    { ref: 1, guest: 1, checkIn: 1, checkOut: 1 },
+  )
+    .sort({ checkIn: 1 })
+    .limit(2000)
+    .lean();
+  for (const [i, b] of bookings.entries()) await queueReservationPush(conn._id, b, 1000 + i * 200);
+  await writeAudit({ actor, action: 'channel.reservations_shared', entityType: 'ChannelConnection', entityId: connectionId, entityRef: conn.name, summary: `Queued ${bookings.length} upcoming booking(s) to share with "${conn.name}"` });
+  return { queued: bookings.length };
+}
+
+export async function listReservationPushes(query: { connectionId?: string; bookingId?: string; status?: ReservationPushStatus; q?: string; page: number; pageSize: number }) {
+  const filter: Record<string, unknown> = {};
+  if (query.connectionId) filter.connectionId = new Types.ObjectId(query.connectionId);
+  if (query.bookingId) filter.bookingId = new Types.ObjectId(query.bookingId);
+  if (query.status) filter.status = query.status;
+  if (query.q) filter.bookingRef = query.q.trim().toUpperCase();
+  const [items, total] = await Promise.all([
+    ChannelReservationPush.find(filter).sort({ updatedAt: -1 }).skip((query.page - 1) * query.pageSize).limit(query.pageSize).lean(),
+    ChannelReservationPush.countDocuments(filter),
+  ]);
+  return { items: items.map(toPushDTO), total, page: query.page, pageSize: query.pageSize };
 }
 
 export function _testing() {

@@ -226,7 +226,7 @@ export default function BookingsList() {
               key: 'ref',
               header: 'Booking',
               cell: (b) => (
-                <div>
+                <div className="whitespace-nowrap">
                   <span className="font-mono text-xs font-medium text-slate-900">{b.ref}</span>
                   {b.channelRef?.otaReservationId ? <span className="block text-xs text-slate-500">{b.channelRef.otaReservationId}</span> : null}
                 </div>

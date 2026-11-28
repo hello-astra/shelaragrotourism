@@ -1,99 +1,84 @@
-# 6. OTA Integration & Channel Management
+# 6. Channel Manager Integration (Stayflexi)
 
-The goal is to replace the external channel manager over time. That can only be done honestly where an OTA actually grants API access, so the integration layer is built as a **channel-neutral port with adapters**, and each OTA adapter is implemented only once partner access, specifications and test credentials exist.
+OTAs are **not** connected directly. MakeMyTrip, Booking.com, Expedia, Airbnb and the others only grant API access to certified channel managers, not to individual hotels (researched November 2026, see 6.9). So the hotel's channel manager, **Stayflexi**, holds the OTA connections, and this system connects to Stayflexi only.
 
-## 6.1 What the OTAs actually offer (researched November 2026)
-
-Legend: **[C]** confirmed on an official OTA page · **[V]** vendor/trade sources only · **[U]** not publicly documented.
-
-| OTA | APIs | Reservation delivery | Access path | Direct for a single hotel? |
-|---|---|---|---|---|
-| MakeMyTrip / Goibibo (InGo-MMT, now "Connect by MakeMyTrip") | No public supply API [U] | Pushed by MMT per one vendor [V] | Hotel picks one of "more than 80" listed channel managers in the extranet, which issues a per-hotel access token; unlisted vendors only via the hotel's BD manager [C] | **No documented path** |
-| Agoda | YCS API (SetAriV2 XML ARI; BookingHint + GetBookingDetails), OpenTravel "Direct Connect" API, content/promotions/messaging [C] | Notify (BookingHint) then pull details [C] | Questionnaire (no timeline), self-certification, pilot on 2–3 live properties; OAuth 2.0 client credentials (API keys end at end-2026) [C] | **Possible but unproven** — the only open application route |
-| Booking.com | OTA XML 2003B, B.XML, JSON: rates & availability, reservations, content, promotions [C] | **Pull only**: poll ~every 20 s, then acknowledge [C] | New connectivity providers paused "until further notice"; individual properties not accepted [C] | **No** |
-| Expedia Group | Availability & Rates XML API; GraphQL reservation webhook → fetch → confirm [C] | Webhook, then fetch & confirm [C] | Connectivity Partner Program: API licence, PCI compliance, certification; individual properties not accepted [C] | **No** |
-| Airbnb | Partner-only API, reportedly closed to new requests [V] | — | Through a channel manager | No |
-| Cleartrip / EaseMyTrip / Yatra | No documented programme [U] | [U] | Through channel managers configured in the extranet or by the account manager [V] | No documented path |
-| iCal (any) | Agoda: only room types with exactly 1 unit [C]; Booking.com: only ≤1 unit per room type, disabled once an XML provider is connected; Expedia: Vrbo dashboard only [C] | — | — | **Not suitable for hotel room types** |
-
-Sources: [Go-MMT partner help](https://partners.go-mmt.com/support/solutions/articles/81000197192-how-can-i-map-my-property-s-channel-manager-with-ingo-mmt-extranet-), [Go-MMT unlisted CM](https://partners.go-mmt.com/support/solutions/articles/81000197228-how-can-i-integrate-a-channel-manager-that-is-not-available-on-the-ingo-mmt-extranet-), [Agoda supply docs](https://developer.agoda.com/supply/docs/getting-started), [Agoda certification](https://developer.agoda.com/supply/docs/certification), [Agoda BookingHint](https://developer.agoda.com/supply/docs/booking-hint), [Agoda authentication](https://developer.agoda.com/supply/docs/authentication-2025), [Booking.com Connect](https://connect.booking.com/), [Booking.com reservations](https://developers.booking.com/connectivity/docs/reservations-api/reservations-overview), [Expedia lodging supply](https://developers.expediagroup.com/supply/lodging), [Expedia CPP](https://developers.expediagroup.com/supply/lodging/cpp/overview), [Agoda iCal](https://partnerhub.agoda.com/?p=103267), [Expedia iCal one-pager](https://host.expediagroup.com/content/dam/unified/partner/documents/one-pagers/iCal_onepager_en-us.pdf). Re-verify before starting any partner application — programmes change.
-
-**Implication:** for this hotel, the realistic sequence is (1) keep the existing channel manager and connect *it* to this system through the Generic API contract (or its own PMS API, if it publishes one — some charge integration fees), (2) apply to Agoda's programme, (3) revisit the others periodically.
-
-## 6.2 Architecture
-
-```mermaid
-flowchart LR
-  subgraph Core["Central inventory & booking engine"]
-    INV[(inventoryDays / roomNights)]
-    ENG[Booking engine]
-    PR[Pricing engine]
-  end
-  subgraph CH["modules/channels"]
-    Q[(channelAriQueue<br/>debounced ranges)]
-    W[ARI push job]
-    INBOX[(channelEvents inbox<br/>unique connection+eventId)]
-    PROC[Reservation processor]
-    LOG[(channelSyncLogs)]
-    REG[Adapter registry]
-  end
-  ADP1[Generic API adapter<br/>signed JSON]
-  ADP2[Partner adapters<br/>MakeMyTrip · Agoda · Booking.com · Expedia …<br/>REQUIRES PARTNER ACCESS]
-
-  ENG -- inventory.changed / rates changed --> Q --> W
-  W --> REG --> ADP1 -- POST ARI --> EXT[(Channel manager / middleware)]
-  EXT -- webhook --> ADP1 --> PROC
-  PROC --> INBOX
-  PROC --> ENG --> INV
-  W --> LOG
-  PROC --> LOG
-  REG -.-> ADP2
+```
+ Website (own checkout,          ┌──────────────────────┐    availability    ┌──────────┐   rooms & rates   ┌──────────────────────┐
+ UPI / pay at hotel)  ─┐         │  This system         │ ── + bookings ───▶ │          │ ────────────────▶ │ MakeMyTrip · Goibibo │
+                       ├────────▶│  central inventory & │                    │ Stayflexi│                   │ Booking.com · Agoda  │
+ Front desk (admin)   ─┘         │  booking engine      │ ◀── OTA bookings ─ │          │ ◀─ reservations ─ │ Expedia · Airbnb …   │
+                                 └──────────────────────┘                    └──────────┘                   └──────────────────────┘
 ```
 
-### Adapter port (`modules/channels/adapters/types.ts`)
+**The rule:** one inventory. A room booked anywhere is closed everywhere, whatever its payment status. Payments never leave the website: Stayflexi receives booking details only.
 
-| Member | Purpose |
+## 6.1 Two ways for website guests to book
+
+Chosen in *Admin → Channel manager → How guests book on your website* (`settings.channels.websiteBookingMode`).
+
+| | **Your website's checkout** (`NATIVE`, default) | **Stayflexi booking engine** (`STAYFLEXI_EMBED`) |
+|---|---|---|
+| Where guests book | This site's search, room hold and checkout | Stayflexi's booking engine, embedded on `/book` or opened in a new tab |
+| Payment | On the website: UPI reference or pay at hotel, verified by staff. Never shared. | Inside Stayflexi's engine, with Stayflexi's payment settings |
+| Availability for website guests | This system's inventory | Stayflexi's inventory |
+| Sync needed for website bookings | Yes: every booking is pushed to Stayflexi (6.3) | No: they are created in Stayflexi directly ("zero sync") |
+| Needs Stayflexi API access | Yes, for two-way sync | No, for the website itself. Still needed for Stayflexi bookings to reach the admin dashboard automatically. |
+
+In embed mode the website never takes a room hold of its own: *Book now*, the search bar and the room pages all open the Stayflexi engine. The link (`bookingEngineUrl`) is the hotel's booking-engine URL from the Stayflexi dashboard; it must be `https://`.
+
+## 6.2 What is shared
+
+| Shared with Stayflexi | Never shared |
 |---|---|
-| `availability` | `AVAILABLE` or `REQUIRES_PARTNER_ACCESS`; connections using unavailable adapters cannot be activated |
-| `capabilities` | ARI push (availability / rates / restrictions), reservation delivery style (`WEBHOOK` / `PULL` / `NONE`), reconciliation |
-| `credentialFields` | Fields shown in the admin UI; values are stored AES-256-GCM encrypted and never returned |
-| `limits` | Max days ahead / per request, used to chunk pushes |
-| `testConnection(ctx)` | Validates credentials / endpoint |
-| `pushAri(ctx, updates, opts)` | Sends availability, rates and restrictions; throws `ChannelTransientError` (retry, honours `Retry-After`) or a permanent error |
-| `parseWebhook(ctx, req)` | Verifies authenticity (signatures, timestamps) and returns `NormalizedReservation[]` |
-| `fetchReservations(ctx, since)` / `acknowledge(ctx, list)` | For pull-model channels (Booking.com style poll-then-ack) |
+| Room type (mapped Stayflexi room type ID), check-in / check-out | Payment method |
+| Adults / children per room | Amounts, rates, totals, balance |
+| Guest name, phone, email; special requests | Payment status, UPI / bank references |
+| Booking reference, status, version | |
+| Rooms still free per room type and night | |
+| *Optional, off by default:* rates and restrictions (normally managed in Stayflexi) | |
 
-### Outbound ARI
+## 6.3 Outbound: website and front-desk bookings → Stayflexi
 
-1. Any inventory or rate change (bookings, holds, blocks, room activation, restrictions, rate rules, category prices) publishes `inventory.changed` after commit.
-2. For each **active** connection mapping an affected category, the range is merged into `channelAriQueue` (`$min from`, `$max to`, `$addToSet categoryIds`) and a push job is scheduled with a debounce window (`settings.channels.ariPushDebounceSeconds`).
-3. The job atomically takes the pending range, computes ARI from the central ledger — **available = totalRooms − booked − held − blocked**, rate from the pricing engine on the `OTA` channel with the connection's `rateAdjustmentPercent`, extra-guest rates, stop-sell / CTA / CTD / min / max stay — and pushes it in adapter-sized chunks.
-4. On transient failure the range is put back and the job retries with exponential back-off (8 attempts). Three consecutive failures raise a staff alert. Every attempt is logged.
+1. Any booking created or changed (`booking.created / updated / status` events) whose source is **WEBSITE** or **ADMIN** is queued for every active connection with *Share bookings* on. OTA bookings (they came from Stayflexi) and imported history are never sent back.
+2. The latest state is kept per connection and booking in `channelReservationPushes` (status `PENDING → SENT | FAILED | SKIPPED`), and a debounced job (`settings.channels.ariPushDebounceSeconds`) sends it.
+3. The message type follows the booking: `RESERVATION_NEW` the first time, `RESERVATION_MODIFIED` after, `RESERVATION_CANCELLED` once cancelled or a no-show. A booking cancelled before it was ever sent is skipped.
+4. Each send increments a per-booking `version`; `eventId` is `{ref}:v{version}`, so Stayflexi can de-duplicate and drop out-of-order messages. A hash of the shared fields means a change Stayflexi cannot see (a payment, a remark) is not re-sent.
+5. **Pending, unpaid bookings are sent too**: they hold the room, so the room must close everywhere.
+6. Unmapped room categories fail the push with a clear message; transient errors (network, 429, 5xx) retry with back-off (8 attempts); staff can **Retry** from *Bookings sent* or the booking page.
+7. A short lease on each push record prevents two workers sending the same booking concurrently.
+8. *Share upcoming bookings* (connection ⋯ menu) sends every current and future website / front-desk booking not yet sent: for the first sync after connecting. It is manual because bookings already typed into Stayflexi by hand would be duplicated there.
 
-### Inbound reservations
+Availability is pushed independently (6.5), so even without reservation pushes the room count closes on every OTA.
 
-1. The adapter verifies and normalises the request.
-2. Each event is upserted into the **inbox** (`channelEvents`, unique on connection + eventId) and claimed with a conditional update, so redeliveries and concurrent deliveries are processed once (`DUPLICATE`).
-3. Events carrying a version older than one already processed for the same reservation are `IGNORED` (out-of-order protection).
-4. Room types are mapped to categories; unmapped codes fail with `UNMAPPED_ROOM_TYPE`.
-5. `NEW` → `createBooking(source: OTA, createdVia: INTEGRATION, channel amounts, commission)` — the same transactional engine as the website, so an OTA booking and a website booking can never take the same last room. If there is no capacity the event fails with `ROOM_NOT_AVAILABLE` (**overbooking alert** to staff) instead of overselling; staff resolve it and **retry the stored event** from the dashboard.
-6. `MODIFIED` → date change, room-set reconciliation (add/remove lines), channel amounts and guest details through the engine's modification functions.
-7. `CANCELLED` → engine cancellation with the channel's fee (default 0).
-8. Bookings are unique per `(channel, otaReservationId)`, so a reservation entered manually by staff during the transition and later delivered by an integration cannot be duplicated.
+## 6.4 Inbound: OTA bookings → this system
 
-## 6.3 Generic API contract (implemented)
+1. Stayflexi POSTs reservations to the connection's webhook. The adapter verifies the request and normalises it.
+2. Each event is upserted into the inbox (`channelEvents`, unique on connection + eventId) and claimed with a conditional update, so redeliveries are processed once (`DUPLICATE`).
+3. Events older than an already-processed version of the same reservation are `IGNORED`.
+4. Room types map to categories; unmapped codes fail with `UNMAPPED_ROOM_TYPE`.
+5. `NEW` → `createBooking(source: OTA, createdVia: INTEGRATION)`: the same transactional engine as the website, so an OTA booking and a website booking can never take the same last room. With no capacity the event fails with `ROOM_NOT_AVAILABLE` and an **overbooking alert**, never an oversell. Staff free a room and **retry** the stored event.
+6. `MODIFIED` → date change, room-set reconciliation, channel amounts and guest details. `CANCELLED` → engine cancellation with the channel's fee (default 0).
+7. Attribution: the reservation's `channel` (e.g. `MAKEMYTRIP`), else the connection's default, else `STAYFLEXI`. `channel: "DIRECT"` means Stayflexi's own booking engine or front desk and is attributed to `STAYFLEXI`.
+8. **Echoes of our own bookings.** If Stayflexi reports a reservation whose `externalRef` (or `id`) is one of our website / front-desk booking refs, it is not booked again. A matching echo is `IGNORED`. A real difference (other dates, a cancellation made in Stayflexi) fails with `OWN_BOOKING_CHANGED` and alerts staff instead of being applied: the booking's payments and guarantee are managed here, so staff make the change here, and it is then pushed back.
 
-Use this to connect the current channel manager (if it supports custom endpoints), an integration platform, or any future partner.
+No payment transactions are created for OTA bookings. Their amounts and commission feed the register and OTA-vs-direct analytics.
 
-### Inbound webhook
+## 6.5 Outbound availability (ARI)
 
-`POST {API}/api/v1/webhooks/channels/{connectionId}`
+Any inventory change (bookings, holds, blocks, room activation, restrictions, prices) publishes `inventory.changed`. For each active connection mapping an affected category the range is merged into `channelAriQueue` and pushed after the debounce window. **available = totalRooms − booked − held − blocked**. Rates (OTA channel price ± `rateAdjustmentPercent`) and restrictions are included only when switched on. Pushes are chunked to the adapter's limits and retried with back-off; three consecutive failures raise a staff alert.
 
-| Header | Value |
+## 6.6 The contract
+
+Stayflexi does not publish its API ("Flex API") specification; it is issued to customers by their Stayflexi account manager. Until it is in hand, the Stayflexi adapter speaks this system's documented contract, which Stayflexi (or an integration relay) can implement. When the Flex API spec arrives, only the three wire functions in `apps/server/src/modules/channels/adapters/stayflexi.adapter.ts` change (`toStayflexiAvailability`, `toStayflexiReservation`, `fromStayflexiWebhook`). Scheduling, retries, idempotency, mapping and inventory stay as they are. The **Generic** adapter exposes the same contract for any other channel manager.
+
+### Authentication
+
+| Direction | Headers |
 |---|---|
-| `Content-Type` | `application/json` |
-| `X-HMS-Timestamp` | Unix time in seconds (rejected if more than 5 minutes off) |
-| `X-HMS-Signature` | `sha256=` + hex HMAC-SHA256 of `"{timestamp}.{rawBody}"` with the connection's webhook secret |
+| Stayflexi → us | `X-HMS-Timestamp: <unix seconds>` and `X-HMS-Signature: sha256=<hex HMAC-SHA256(webhookSecret, "{timestamp}.{rawBody}")>` (timestamp within 5 minutes), **or**, for senders that cannot sign, `Authorization: Bearer <webhookSecret>` (Stayflexi adapter only) |
+| us → Stayflexi | The same signature headers (signed with the webhook secret) plus `Authorization: Bearer <Stayflexi API key>` |
+
+### Inbound webhook: `POST {API}/api/v1/webhooks/channels/{connectionId}`
 
 ```json
 {
@@ -103,6 +88,7 @@ Use this to connect the current channel manager (if it supports custom endpoints
       "type": "RESERVATION_NEW",
       "reservation": {
         "id": "MMT-58231944",
+        "externalRef": null,
         "confirmationCode": "NH7Q2K",
         "version": 1,
         "channel": "MAKEMYTRIP",
@@ -110,16 +96,8 @@ Use this to connect the current channel manager (if it supports custom endpoints
         "checkOut": "2026-12-26",
         "guest": { "name": "Karan Mehta", "email": "relay@ota.example", "phone": "+919811111111" },
         "rooms": [
-          {
-            "roomTypeCode": "VVPR",
-            "ratePlanCode": "EP",
-            "adults": 2,
-            "children": 0,
-            "nightly": [
-              { "date": "2026-12-24", "amount": 690000 },
-              { "date": "2026-12-25", "amount": 690000 }
-            ]
-          }
+          { "roomTypeCode": "VVRM", "ratePlanCode": "EP", "adults": 2, "children": 0,
+            "nightly": [ { "date": "2026-12-24", "amount": 690000 }, { "date": "2026-12-25", "amount": 690000 } ] }
         ],
         "total": 1380000,
         "commission": { "percent": 18 },
@@ -133,53 +111,77 @@ Use this to connect the current channel manager (if it supports custom endpoints
 ```
 
 * `type`: `RESERVATION_NEW` · `RESERVATION_MODIFIED` · `RESERVATION_CANCELLED`. Amounts are integer paise.
-* `channel` (optional) attributes the booking to the selling OTA when one sender relays several; otherwise the connection's `defaultSourceChannel` is used.
-* Amount precedence: per-night `nightly` → per-room `total` → reservation `total` → hotel's own OTA-channel prices.
-* Response (always 200 once authenticated): `{ "results": [ { "eventId", "status": "PROCESSED" | "DUPLICATE" | "IGNORED" | "FAILED", "bookingRef", "error", "errorCode" } ] }`. Senders should retry only transport failures; `FAILED` events stay in the inbox for staff.
+* `externalRef`: this system's booking ref when the reservation is one we pushed (6.4 step 8).
+* Amount precedence: per-night `nightly` → per-room `total` → reservation `total` → our OTA-channel prices.
+* Response (200 once authenticated): `{ "results": [ { "eventId", "status": "PROCESSED" | "DUPLICATE" | "IGNORED" | "FAILED", "bookingRef", "error", "errorCode" } ] }`. Retry only transport failures; `FAILED` events stay in the inbox for staff.
 
-### Outbound ARI
-
-`POST {endpointUrl}` with the same signature headers (signed with the outbound secret, default = webhook secret) and an optional `Authorization: Bearer {outboundToken}`:
+### Outbound booking: `POST {endpointUrl}`
 
 ```json
 {
-  "type": "ARI_UPDATE",
-  "propertyCode": "SHELAR-01",
-  "currency": "INR",
-  "amountsIn": "paise",
-  "generatedAt": "2026-11-20T10:15:00.000Z",
-  "updates": [
-    {
-      "roomTypeCode": "VVPR",
-      "ratePlanCode": "EP",
-      "days": [
-        { "date": "2026-12-24", "available": 2, "rate": 793500, "extraAdultRate": 150000, "extraChildRate": 75000,
-          "stopSell": false, "closedToArrival": false, "closedToDeparture": false, "minStay": 2, "maxStay": null }
-      ]
+  "type": "RESERVATION_PUSH",
+  "propertyCode": "SFX-4821",
+  "generatedAt": "2026-11-28T10:15:00.000Z",
+  "event": {
+    "eventId": "SAT-2026-0142:v2",
+    "type": "RESERVATION_MODIFIED",
+    "reservation": {
+      "id": "SAT-2026-0142",
+      "version": 2,
+      "source": "WEBSITE",
+      "status": "CONFIRMED",
+      "checkIn": "2026-12-24",
+      "checkOut": "2026-12-27",
+      "guest": { "name": "Asha Kulkarni", "phone": "9876543210", "email": "asha@example.com" },
+      "rooms": [ { "roomTypeCode": "VVRM", "ratePlanCode": null, "adults": 2, "children": 0 } ],
+      "specialRequests": null,
+      "createdAt": "2026-11-20T08:02:11.000Z"
     }
-  ]
+  }
 }
 ```
 
-A `{"type":"PING"}` message is sent by *Test connection*. Respond `2xx` to accept; `429`/`5xx` are retried (respecting `Retry-After`); other `4xx` are logged as rejected.
+`source` is `WEBSITE` or `FRONT_DESK`. There are deliberately no amount or payment fields.
 
-## 6.4 Admin channel dashboard
+### Outbound availability: `POST {endpointUrl}`
 
-* Adapters with an honest status badge (*Available* / *Requires partner access*) and the access notes above.
-* Connections: status (DRAFT → ACTIVE ↔ PAUSED), health (consecutive failures, last error), last ARI and reservation sync, 30-day bookings and revenue, failed events.
-* Mappings: room category ↔ OTA room-type code / rate-plan code (OTA room types are created in each extranet and mapped, never created by us).
-* Actions: test connection, push ARI now, rotate webhook secret, retry failed events, reconciliation report (failed inbound events, pending ARI ranges, recent channel bookings, last sync attempts).
-* Logs: every push, webhook and processing attempt with duration and error (kept 180 days).
+```json
+{
+  "type": "ARI_UPDATE", "propertyCode": "SFX-4821", "currency": "INR", "amountsIn": "paise", "generatedAt": "2026-11-28T10:15:00.000Z",
+  "updates": [ { "roomTypeCode": "VVRM", "ratePlanCode": null, "days": [ { "date": "2026-12-24", "available": 2 } ] } ]
+}
+```
 
-## 6.5 Until an OTA is connected
+`rate`, `extraAdultRate`, `extraChildRate` and `stopSell`, `closedToArrival`, `closedToDeparture`, `minStay`, `maxStay` are added per day only when rates / restrictions are switched on. *Test* sends `{"type":"PING"}`. Respond `2xx` to accept; `429` / `5xx` are retried (respecting `Retry-After`); other `4xx` are recorded as rejected.
 
-Staff record OTA bookings from the existing channel manager in *Bookings → New* with **Source = OTA**, the OTA, its reservation id and commission %. They consume the same inventory, appear in OTA-vs-direct analytics and the register, and will be matched (not duplicated) if the same reservation later arrives through an integration.
+## 6.7 Admin: Channel manager
 
-## 6.6 Adding a partner adapter (checklist)
+* **Overview page:** connection health (last activity, bookings shared, OTA bookings received, items needing attention), how the sync works, what is and is not shared, the website booking-engine choice. The sidebar footer shows the live sync state on every page.
+* **Connection page:** a setup checklist (hotel ID → API endpoint and key → room mapping → webhook → activate); connection settings with plain-language toggles (share bookings, send free rooms, send rates, send restrictions); write-only keys (AES-256-GCM, never returned); the webhook URL and format; tabs for **Room mapping**, **Bookings sent** (retry), **OTA bookings received** (details, retry) and **Activity log** (180 days). Actions: Test, Sync now, Activate / Pause, and in the ⋯ menu Share upcoming bookings, Rotate webhook secret, Delete.
+* **Booking page:** a *Channel manager* card shows whether the booking reached Stayflexi (with retry), or that it came from it.
+* Direct OTA connections created before this model are listed as unsupported and can only be removed.
 
-1. Obtain partner access, specifications, sandbox credentials and the certification test plan.
-2. Implement `pushAri` (respect message size / date-range limits; send deltas), `parseWebhook` and/or `fetchReservations` + `acknowledge`, and `testConnection` in a new adapter; set `availability: 'AVAILABLE'`.
-3. Map the OTA's occupancy-based pricing and restriction semantics (arrival-based vs stay-through min stay, room-level vs rate-level stop-sell) onto `AriDay`.
-4. Store credentials per connection (they are encrypted); track expiry (e.g. Agoda client secrets last one year).
-5. Never store card data: keep only the OTA's payment references (PCI scope stays with the OTA / payment provider).
-6. Add contract tests with recorded sandbox payloads, then certify with the OTA.
+## 6.8 Connecting Stayflexi (checklist)
+
+1. Ask your Stayflexi account manager to enable **API access (Flex API)** for your hotel ID. Ask for the API endpoint, an API key, and their reservation-webhook format. Share 6.6 with them.
+2. *Channel manager → Connect Stayflexi*. Store the webhook secret shown once (or rotate it later).
+3. Enter the Stayflexi hotel ID, API endpoint and API key.
+4. Map each room category to its Stayflexi room type ID.
+5. Give Stayflexi the webhook URL and secret.
+6. *Test*, then *Activate*. A full availability sync is scheduled. Use *Share upcoming bookings* only if those bookings are not already in Stayflexi.
+7. If Stayflexi's Flex API format differs from the contract, adapt the three wire functions (6.6), add contract tests with recorded payloads, and keep the rest unchanged.
+
+Until the connection is active, staff record OTA bookings from Stayflexi in *Bookings → New* with **Source = OTA**, the OTA, its reservation id and commission %. They consume the same inventory and are matched, not duplicated, if the same reservation later arrives through the integration.
+
+## 6.9 Why a channel manager (research, November 2026)
+
+| OTA | Direct access for a single hotel? |
+|---|---|
+| MakeMyTrip / Goibibo | No public supply API; hotels choose one of 80+ listed channel managers in the extranet ([Go-MMT](https://partners.go-mmt.com/support/solutions/articles/81000197192-how-can-i-map-my-property-s-channel-manager-with-ingo-mmt-extranet-)) |
+| Booking.com | New connectivity providers paused; individual properties not accepted ([Connect](https://connect.booking.com/)) |
+| Expedia | Connectivity Partner Program only; individual properties not accepted ([CPP](https://developers.expediagroup.com/supply/lodging/cpp/overview)) |
+| Agoda | Questionnaire, self-certification and a multi-property pilot ([Agoda supply](https://developer.agoda.com/supply/docs/getting-started)) |
+| Airbnb, Cleartrip, EaseMyTrip, Yatra | Partner-only or undocumented; through channel managers |
+| iCal | Single-unit listings only, not hotel room types |
+
+Programmes change; this is why OTA connectivity is delegated to the channel manager rather than built per OTA.

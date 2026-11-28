@@ -1,30 +1,32 @@
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, Copy, KeyRound, Pause, Play, Plus, RefreshCcw, Send, Trash2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { ArrowLeft, Check, KeyRound, Pause, Play, Plus, RefreshCcw, Send, Share2, Trash2, Undo2 } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { toast } from 'sonner';
 import {
-  CHANNEL_CODES,
   CHANNEL_EVENT_STATUSES,
   CHANNEL_LABELS,
+  OTA_CHANNEL_CODES,
+  RESERVATION_PUSH_STATUSES,
   SYNC_OPERATIONS,
   SYNC_STATUSES,
   type ChannelAdapterInfoDTO,
   type ChannelCode,
   type ChannelConnectionDTO,
   type ChannelEventDTO,
+  type ChannelReservationPushDTO,
   type ChannelSyncLogDTO,
 } from '@hms/shared';
-import { confirmAction, Modal } from '@/components/overlay';
+import { confirmAction, Modal, MoreMenu } from '@/components/overlay';
 import { DataTable, Pagination } from '@/components/table';
-import { Badge, Button, Card, Checkbox, ErrorState, Field, Input, KeyValue, Loading, Notice, PageHeader, QueryState, Select, Switch, Tabs } from '@/components/ui';
+import { Badge, Button, Card, Checkbox, cn, ErrorState, Field, Input, KeyValue, Loading, Notice, PageHeader, QueryState, Select, Switch, Tabs } from '@/components/ui';
 import { api, ApiError, type Paged } from '@/lib/api';
 import { useCan } from '@/lib/auth';
-import { fmtDate, fmtDateTime, fmtRelative, humanize, money, useToday } from '@/lib/format';
+import { fmtDate, fmtDateTime, fmtRelative, humanize, useToday } from '@/lib/format';
 import { errorMessage, useAction } from '@/lib/query';
-import { AvailabilityBadge, ConnectionStatusBadge, copy, SecretReveal } from './Channels';
+import { connectionSubtitle, ConnectionStatusBadge, copy, CopyField, SecretReveal } from './Channels';
 
-type Tab = 'overview' | 'mappings' | 'events' | 'logs' | 'reconcile';
+type Tab = 'overview' | 'mappings' | 'sent' | 'received' | 'logs';
 
 const EXAMPLE_PAYLOAD = `{
   "events": [
@@ -33,25 +35,18 @@ const EXAMPLE_PAYLOAD = `{
       "type": "RESERVATION_NEW",
       "reservation": {
         "id": "MMT-2026-104233",
-        "confirmationCode": "NH7Q2",
-        "version": 1,
         "channel": "MAKEMYTRIP",
+        "version": 1,
         "checkIn": "2026-12-24",
         "checkOut": "2026-12-26",
-        "guest": { "name": "Karan Mehta", "email": "guest@example.com", "phone": "+91 98111 11111" },
+        "guest": { "name": "Karan Mehta", "phone": "+91 98111 11111" },
         "rooms": [
-          {
-            "roomTypeCode": "GDLX",
-            "ratePlanCode": "EP",
-            "adults": 2,
-            "children": 0,
+          { "roomTypeCode": "VVRM", "adults": 2, "children": 0,
             "nightly": [
               { "date": "2026-12-24", "amount": 520000 },
               { "date": "2026-12-25", "amount": 520000 }
-            ]
-          }
+            ] }
         ],
-        "total": 1040000,
         "commission": { "percent": 18 },
         "paymentModel": "OTA_COLLECT"
       }
@@ -61,24 +56,74 @@ const EXAMPLE_PAYLOAD = `{
 
 const SIGNING = `X-HMS-Timestamp: <unix seconds>
 X-HMS-Signature: sha256=<hex HMAC-SHA256(secret, timestamp + "." + rawBody)>
-Content-Type: application/json
+  — or —
+Authorization: Bearer <webhook secret>
 
-Event types: RESERVATION_NEW | RESERVATION_MODIFIED | RESERVATION_CANCELLED
-Amounts are integer paise. Repeated eventIds return DUPLICATE (processed once).`;
+Types: RESERVATION_NEW | RESERVATION_MODIFIED | RESERVATION_CANCELLED
+Amounts are integer paise. Repeated eventIds are processed once.`;
 
-interface ReconcileReport {
-  connection: ChannelConnectionDTO;
-  pullReconciliationSupported: boolean;
-  failedEvents: ChannelEventDTO[];
-  pendingAri: { from: string; to: string; categoryIds: string[] } | null;
-  recentBookings: { _id: string; ref: string; guest: { name: string }; checkIn: string; checkOut: string; status: string; channelRef?: { otaReservationId?: string }; pricing: { grandTotal: number } }[];
-  lastLogs: ChannelSyncLogDTO[];
+/* ───────── Setup checklist ───────── */
+
+function SetupChecklist({ conn, adapter }: { conn: ChannelConnectionDTO; adapter?: ChannelAdapterInfoDTO }) {
+  const isStayflexi = conn.channel === 'STAYFLEXI';
+  const steps: { title: string; detail: string; done: boolean }[] = [
+    { title: `Add your ${adapter?.propertyCodeLabel ?? 'property code'}`, detail: 'Overview → Connection', done: Boolean(conn.propertyCode) },
+    {
+      title: isStayflexi ? 'Add the API endpoint and key from Stayflexi' : 'Add the channel manager’s endpoint',
+      detail: 'Lets this system close rooms in Stayflexi',
+      done: Boolean(conn.settings.endpointUrl) && (!isStayflexi || conn.credentialKeys.includes('apiKey')),
+    },
+    { title: 'Map your room categories', detail: `To ${adapter?.roomTypeLabel ?? 'room types'}`, done: conn.mappings.some((m) => m.active) },
+    { title: 'Give Stayflexi the webhook URL and secret', detail: 'So OTA bookings arrive here', done: Boolean(conn.lastSync.reservationsAt) },
+    { title: 'Activate', detail: 'Starts the two-way sync', done: conn.status === 'ACTIVE' },
+  ];
+  const doneCount = steps.filter((s) => s.done).length;
+  if (doneCount === steps.length) return null;
+  return (
+    <Card className="mb-6" title="Finish connecting" description={`${doneCount} of ${steps.length} done. The webhook step completes when the first booking arrives from ${conn.name}.`}>
+      <div className="mb-4 h-1.5 overflow-hidden rounded-full bg-slate-100">
+        <div className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-violet-500 transition-all" style={{ width: `${(doneCount / steps.length) * 100}%` }} />
+      </div>
+      <ol className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+        {steps.map((s, i) => (
+          <li key={s.title} className={cn('flex gap-3 rounded-lg p-3 ring-1 ring-inset', s.done ? 'bg-emerald-50/50 ring-emerald-100' : 'bg-white ring-slate-200')}>
+            <span
+              className={cn(
+                'flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold',
+                s.done ? 'bg-emerald-500 text-white' : 'bg-slate-100 text-slate-500 ring-1 ring-inset ring-slate-200',
+              )}
+            >
+              {s.done ? <Check className="h-3.5 w-3.5" strokeWidth={3} aria-hidden /> : i + 1}
+            </span>
+            <span className="min-w-0">
+              <span className={cn('block text-[13px] font-medium leading-snug', s.done ? 'text-emerald-800' : 'text-slate-800')}>{s.title}</span>
+              <span className="mt-0.5 block text-xs text-slate-500">{s.detail}</span>
+            </span>
+          </li>
+        ))}
+      </ol>
+    </Card>
+  );
 }
+
+/* ───────── Overview: settings & credentials ───────── */
 
 type ConnectionSettingsForm = ChannelConnectionDTO['settings'] & { name: string; propertyCode: string };
 
+function ToggleRow({ checked, onChange, title, children, disabled }: { checked: boolean; onChange: (v: boolean) => void; title: string; children: ReactNode; disabled?: boolean }) {
+  return (
+    <div className="flex items-start justify-between gap-4 py-3">
+      <div className="min-w-0">
+        <p className="text-sm font-medium text-slate-800">{title}</p>
+        <p className="mt-0.5 text-[13px] leading-snug text-slate-500">{children}</p>
+      </div>
+      <Switch checked={checked} onChange={onChange} disabled={disabled} label={<span className="sr-only">{title}</span>} />
+    </div>
+  );
+}
+
 function SettingsForm({ conn, adapter, editable }: { conn: ChannelConnectionDTO; adapter?: ChannelAdapterInfoDTO; editable: boolean }) {
-  const initial = (): ConnectionSettingsForm => ({ ...(conn.settings as ConnectionSettingsForm), name: conn.name, propertyCode: conn.propertyCode ?? '' });
+  const initial = (): ConnectionSettingsForm => ({ ...conn.settings, name: conn.name, propertyCode: conn.propertyCode ?? '' });
   const [f, setF] = useState<ConnectionSettingsForm>(initial);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => setF(initial()), [conn]);
@@ -91,52 +136,74 @@ function SettingsForm({ conn, adapter, editable }: { conn: ChannelConnectionDTO;
           propertyCode: f.propertyCode.trim(),
           settings: {
             pushAvailability: f.pushAvailability,
+            pushReservations: f.pushReservations,
             pushRates: f.pushRates,
             pushRestrictions: f.pushRestrictions,
             rateAdjustmentPercent: Number(f.rateAdjustmentPercent) || 0,
-            ...(conn.channel === 'GENERIC_API' ? { endpointUrl: f.endpointUrl?.trim() ?? '' } : {}),
-            ...(conn.channel === 'GENERIC_API' && f.defaultSourceChannel ? { defaultSourceChannel: f.defaultSourceChannel } : {}),
+            endpointUrl: f.endpointUrl?.trim() ?? '',
+            ...(f.defaultSourceChannel ? { defaultSourceChannel: f.defaultSourceChannel } : {}),
           },
         },
       }),
-    { success: 'Connection settings saved', invalidate: [['channels'], ['channel', conn._id]] },
+    { success: 'Connection saved', invalidate: [['channels'], ['channel', conn._id]] },
   );
+  const caps = adapter?.capabilities;
+  const isStayflexi = conn.channel === 'STAYFLEXI';
   return (
-    <Card title="Settings" actions={editable ? <Button size="sm" variant="primary" loading={save.isPending} onClick={() => save.mutate()}>Save</Button> : null}>
-      <fieldset disabled={!editable} className="space-y-3">
-        <div className="grid gap-3 sm:grid-cols-2">
+    <Card
+      title="Connection"
+      description={isStayflexi ? 'Details from your Stayflexi account, and what this system sends to it.' : undefined}
+      actions={
+        editable ? (
+          <Button size="sm" variant="primary" loading={save.isPending} onClick={() => save.mutate()}>
+            Save
+          </Button>
+        ) : null
+      }
+    >
+      <fieldset disabled={!editable} className="space-y-4">
+        <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Name">
             <Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
           </Field>
-          <Field label="Property code at the channel">
+          <Field label={adapter?.propertyCodeLabel ?? 'Property code'}>
             <Input value={f.propertyCode} onChange={(e) => setF({ ...f, propertyCode: e.target.value })} />
           </Field>
-          <Field label="Rate adjustment (%)" hint="Applied to pushed rates">
-            <Input type="number" min={-50} max={100} value={f.rateAdjustmentPercent} onChange={(e) => setF({ ...f, rateAdjustmentPercent: Number(e.target.value) })} />
-          </Field>
-          {conn.channel === 'GENERIC_API' ? (
-            <Field label="Attribute bookings to">
-              <Select value={f.defaultSourceChannel ?? ''} onChange={(e) => setF({ ...f, defaultSourceChannel: (e.target.value || undefined) as ChannelCode | undefined })}>
-                <option value="">Generic API</option>
-                {CHANNEL_CODES.filter((c) => c !== 'DIRECT' && c !== 'GENERIC_API').map((c) => (
-                  <option key={c} value={c}>
-                    {CHANNEL_LABELS[c]}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-          ) : null}
         </div>
-        {conn.channel === 'GENERIC_API' ? (
-          <Field label="ARI endpoint URL" hint="Where availability, rates and restrictions are POSTed (HTTPS in production). Leave empty for inbound-only.">
-            <Input value={f.endpointUrl ?? ''} onChange={(e) => setF({ ...f, endpointUrl: e.target.value })} placeholder="https://…" />
+        <Field label={isStayflexi ? 'Stayflexi API endpoint' : 'Endpoint URL'} hint={isStayflexi ? 'Provided by Stayflexi with API access. Leave empty to only receive OTA bookings for now.' : 'Where bookings and availability are POSTed (HTTPS in production). Leave empty for receive-only.'}>
+          <Input value={f.endpointUrl ?? ''} onChange={(e) => setF({ ...f, endpointUrl: e.target.value })} placeholder="https://…" />
+        </Field>
+        {!isStayflexi ? (
+          <Field label="Attribute bookings to" hint="When the channel manager does not say which OTA a booking came from">
+            <Select value={f.defaultSourceChannel ?? ''} onChange={(e) => setF({ ...f, defaultSourceChannel: (e.target.value || undefined) as ChannelCode | undefined })}>
+              <option value="">The channel manager itself</option>
+              {OTA_CHANNEL_CODES.map((c) => (
+                <option key={c} value={c}>
+                  {CHANNEL_LABELS[c]}
+                </option>
+              ))}
+            </Select>
           </Field>
         ) : null}
-        <div className="flex flex-wrap gap-5 pt-1">
-          <Switch checked={f.pushAvailability} onChange={(v) => setF({ ...f, pushAvailability: v })} label="Push availability" disabled={!editable || !adapter?.capabilities.pushAvailability} />
-          <Switch checked={f.pushRates} onChange={(v) => setF({ ...f, pushRates: v })} label="Push rates" disabled={!editable || !adapter?.capabilities.pushRates} />
-          <Switch checked={f.pushRestrictions} onChange={(v) => setF({ ...f, pushRestrictions: v })} label="Push restrictions" disabled={!editable || !adapter?.capabilities.pushRestrictions} />
+        <div className="divide-y divide-slate-100 rounded-xl px-4 ring-1 ring-inset ring-slate-200/80">
+          <ToggleRow title="Share website & front-desk bookings" checked={f.pushReservations} onChange={(v) => setF({ ...f, pushReservations: v })} disabled={!editable || !caps?.pushReservations}>
+            Every new, changed or cancelled booking — paid or not — so the room closes on all OTAs. No payment details are sent.
+          </ToggleRow>
+          <ToggleRow title="Send free rooms per night" checked={f.pushAvailability} onChange={(v) => setF({ ...f, pushAvailability: v })} disabled={!editable || !caps?.pushAvailability}>
+            Rooms still available for each type and night, sent seconds after any booking, hold or block.
+          </ToggleRow>
+          <ToggleRow title="Send rates" checked={f.pushRates} onChange={(v) => setF({ ...f, pushRates: v })} disabled={!editable || !caps?.pushRates}>
+            Off by default — OTA rates are normally managed in {isStayflexi ? 'Stayflexi' : 'the channel manager'}.
+          </ToggleRow>
+          <ToggleRow title="Send restrictions" checked={f.pushRestrictions} onChange={(v) => setF({ ...f, pushRestrictions: v })} disabled={!editable || !caps?.pushRestrictions}>
+            Stop-sell, minimum stay and closed-to-arrival / departure.
+          </ToggleRow>
         </div>
+        {f.pushRates ? (
+          <Field label="Rate adjustment for OTAs (%)" hint="Sent rates = website rate ± this percentage (e.g. 15 to cover commission)">
+            <Input type="number" min={-50} max={100} value={f.rateAdjustmentPercent} onChange={(e) => setF({ ...f, rateAdjustmentPercent: Number(e.target.value) })} className="w-40" />
+          </Field>
+        ) : null}
       </fieldset>
     </Card>
   );
@@ -145,21 +212,42 @@ function SettingsForm({ conn, adapter, editable }: { conn: ChannelConnectionDTO;
 function CredentialsForm({ conn, adapter, editable }: { conn: ChannelConnectionDTO; adapter?: ChannelAdapterInfoDTO; editable: boolean }) {
   const [values, setValues] = useState<Record<string, string>>({});
   useEffect(() => setValues({}), [conn]);
-  const save = useAction(
-    (creds: Record<string, string | null>) => api(`/admin/channels/${conn._id}`, { method: 'PATCH', body: { credentials: creds } }),
-    { success: 'Credentials saved (encrypted at rest)', invalidate: [['channels'], ['channel', conn._id]], onSuccess: () => setValues({}) },
-  );
-  if (!adapter?.credentialFields.length) return null;
+  const save = useAction((creds: Record<string, string | null>) => api(`/admin/channels/${conn._id}`, { method: 'PATCH', body: { credentials: creds } }), {
+    success: 'Saved (encrypted at rest)',
+    invalidate: [['channels'], ['channel', conn._id]],
+    onSuccess: () => setValues({}),
+  });
+  // The webhook secret is generated and rotated from the actions menu, not typed.
+  const fields = (adapter?.credentialFields ?? []).filter((f) => f.key !== 'webhookSecret');
+  if (!fields.length) return null;
   const changed = Object.fromEntries(Object.entries(values).filter(([, v]) => v.trim() !== ''));
   return (
-    <Card title="Credentials" description="Write-only: stored encrypted and never shown again." actions={editable ? <Button size="sm" variant="primary" disabled={!Object.keys(changed).length} loading={save.isPending} onClick={() => save.mutate(changed)}>Save</Button> : null}>
-      <div className="space-y-3">
-        {adapter.credentialFields.map((f) => {
+    <Card
+      title="Keys"
+      description="Write-only: stored encrypted and never shown again."
+      actions={
+        editable ? (
+          <Button size="sm" variant="primary" disabled={!Object.keys(changed).length} loading={save.isPending} onClick={() => save.mutate(changed)}>
+            Save
+          </Button>
+        ) : null
+      }
+    >
+      <div className="space-y-4">
+        {fields.map((f) => {
           const isSet = conn.credentialKeys.includes(f.key);
           return (
-            <Field key={f.key} label={f.label} required={f.required} hint={isSet ? 'A value is stored. Type a new one to replace it.' : 'Not set'}>
+            <Field key={f.key} label={f.label} required={f.required} hint={isSet ? 'Stored. Type a new value to replace it.' : (f.hint ?? 'Not set')}>
               <div className="flex gap-2">
-                <Input type={f.secret ? 'password' : 'text'} autoComplete="new-password" value={values[f.key] ?? ''} disabled={!editable} onChange={(e) => setValues({ ...values, [f.key]: e.target.value })} placeholder={isSet ? '••••••••' : ''} />
+                <Input
+                  type={f.secret ? 'password' : 'text'}
+                  autoComplete="new-password"
+                  value={values[f.key] ?? ''}
+                  disabled={!editable}
+                  onChange={(e) => setValues({ ...values, [f.key]: e.target.value })}
+                  placeholder={isSet ? '••••••••••••' : ''}
+                  className="flex-1"
+                />
                 {isSet && editable && !f.required ? (
                   <Button
                     variant="ghost"
@@ -179,91 +267,248 @@ function CredentialsForm({ conn, adapter, editable }: { conn: ChannelConnectionD
   );
 }
 
-function MappingsEditor({ conn, editable }: { conn: ChannelConnectionDTO; editable: boolean }) {
+function SyncStatusCard({ conn }: { conn: ChannelConnectionDTO }) {
+  const rel = (iso?: string) => (iso ? <span title={fmtDateTime(iso)}>{fmtRelative(iso)}</span> : <span className="text-slate-400">never</span>);
+  return (
+    <Card title="Sync status">
+      <KeyValue
+        items={[
+          ['Free rooms sent', rel(conn.lastSync.availabilityAt)],
+          ['Last booking shared', rel(conn.lastSync.reservationPushedAt)],
+          ['Last OTA booking received', rel(conn.lastSync.reservationsAt)],
+          ...(conn.settings.pushRates ? ([['Rates sent', rel(conn.lastSync.ratesAt)]] as [string, ReactNode][]) : []),
+          ['Bookings shared (30 days)', conn.stats?.pushed30d ?? 0],
+          ['OTA bookings received (30 days)', conn.stats?.bookings30d ?? 0],
+          [
+            'Needs attention',
+            (conn.stats?.failedPushes ?? 0) + (conn.stats?.failedEvents ?? 0) ? (
+              <span className="text-rose-600">{(conn.stats?.failedPushes ?? 0) + (conn.stats?.failedEvents ?? 0)}</span>
+            ) : (
+              <span className="text-emerald-700">Nothing</span>
+            ),
+          ],
+        ]}
+      />
+    </Card>
+  );
+}
+
+function WebhookCard({ conn }: { conn: ChannelConnectionDTO }) {
+  if (!conn.webhookUrl) return null;
+  return (
+    <Card title={conn.channel === 'STAYFLEXI' ? 'Send this to Stayflexi' : 'Webhook'} description="OTA bookings, changes and cancellations are delivered here. Use the webhook secret (rotate it from ⋯ to get a new one).">
+      <CopyField label="Webhook URL" value={conn.webhookUrl} />
+      <details className="group mt-4">
+        <summary className="cursor-pointer select-none text-[13px] font-medium text-slate-600 hover:text-slate-900">Message format for their developers</summary>
+        <div className="mt-3 space-y-3">
+          <pre className="overflow-x-auto rounded-lg bg-slate-900 p-3 text-xs leading-relaxed text-slate-100">{SIGNING}</pre>
+          <div className="flex items-center justify-between">
+            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Example body</p>
+            <Button size="sm" variant="ghost" onClick={() => copy(EXAMPLE_PAYLOAD, 'Example copied')}>
+              Copy
+            </Button>
+          </div>
+          <pre className="max-h-72 overflow-auto rounded-lg bg-slate-900 p-3 text-xs leading-relaxed text-slate-100">{EXAMPLE_PAYLOAD}</pre>
+        </div>
+      </details>
+    </Card>
+  );
+}
+
+/* ───────── Room mapping ───────── */
+
+function MappingsEditor({ conn, adapter, editable }: { conn: ChannelConnectionDTO; adapter?: ChannelAdapterInfoDTO; editable: boolean }) {
   const categories = useQuery({ queryKey: ['categories-summary'], queryFn: () => api<{ _id: string; name: string }[]>('/admin/inventory/categories-summary') });
-  const [rows, setRows] = useState(conn.mappings.map((m) => ({ ...m, otaRatePlanCode: m.otaRatePlanCode ?? '' })));
-  useEffect(() => setRows(conn.mappings.map((m) => ({ ...m, otaRatePlanCode: m.otaRatePlanCode ?? '' }))), [conn]);
+  const toRows = () => conn.mappings.map((m) => ({ ...m, otaRatePlanCode: m.otaRatePlanCode ?? '' }));
+  const [rows, setRows] = useState(toRows);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => setRows(toRows()), [conn]);
   const save = useAction(
     () =>
       api(`/admin/channels/${conn._id}/mappings`, {
         method: 'PUT',
         body: { mappings: rows.map((r) => ({ categoryId: r.categoryId, otaRoomTypeCode: r.otaRoomTypeCode.trim(), ...(r.otaRatePlanCode.trim() ? { otaRatePlanCode: r.otaRatePlanCode.trim() } : {}), active: r.active })) },
       }),
-    { success: 'Mappings saved', invalidate: [['channels'], ['channel', conn._id]] },
+    { success: 'Room mapping saved', invalidate: [['channels'], ['channel', conn._id]] },
   );
   const invalid = rows.some((r) => !r.categoryId || !r.otaRoomTypeCode.trim());
+  const unmapped = (categories.data ?? []).filter((c) => !rows.some((r) => r.categoryId === c._id));
+  const roomTypeLabel = adapter?.roomTypeLabel ?? 'Room type code';
   return (
     <Card
-      title="Room mappings"
-      description="Map each room category to the room type (and rate plan) created in the OTA or channel-manager extranet. Unmapped room types in incoming reservations are rejected and flagged."
+      title="Room mapping"
+      description={`Match each room category to its ${roomTypeLabel.toLowerCase()} (room types are created in ${conn.name}). Bookings for unmapped types are flagged instead of guessed.`}
       actions={
         editable ? (
           <>
-            <Button size="sm" icon={Plus} onClick={() => setRows([...rows, { categoryId: categories.data?.[0]?._id ?? '', otaRoomTypeCode: '', otaRatePlanCode: '', active: true }])}>
-              Add mapping
+            <Button size="sm" icon={Plus} onClick={() => setRows([...rows, { categoryId: unmapped[0]?._id ?? categories.data?.[0]?._id ?? '', otaRoomTypeCode: '', otaRatePlanCode: '', active: true }])}>
+              Add
             </Button>
             <Button size="sm" variant="primary" disabled={invalid} loading={save.isPending} onClick={() => save.mutate()}>
-              Save mappings
+              Save mapping
             </Button>
           </>
         ) : null
       }
     >
       {!rows.length ? (
-        <p className="text-sm text-slate-500">No mappings yet. Add one per room category you distribute on this channel.</p>
+        <p className="text-sm text-slate-500">No room categories mapped yet. Add one for each category you sell through {conn.name}.</p>
       ) : (
         <div className="space-y-2">
+          <div className="hidden gap-3 px-3 text-xs font-medium text-slate-500 sm:grid sm:grid-cols-[1fr_1fr_0.8fr_auto_auto]">
+            <span>Room category</span>
+            <span>{roomTypeLabel}</span>
+            <span>Rate plan (optional)</span>
+            <span className="w-16">Active</span>
+            <span className="w-8" />
+          </div>
           {rows.map((r, i) => (
-            <div key={i} className="grid items-end gap-2 rounded-md bg-slate-50 p-2 sm:grid-cols-[1fr_1fr_1fr_auto_auto]">
-              <Field label="Room category">
-                <Select value={r.categoryId} disabled={!editable} onChange={(e) => setRows(rows.map((x, n) => (n === i ? { ...x, categoryId: e.target.value } : x)))}>
-                  <option value="">Choose…</option>
-                  {categories.data?.map((c) => (
-                    <option key={c._id} value={c._id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              <Field label="OTA room type code">
-                <Input value={r.otaRoomTypeCode} disabled={!editable} onChange={(e) => setRows(rows.map((x, n) => (n === i ? { ...x, otaRoomTypeCode: e.target.value } : x)))} />
-              </Field>
-              <Field label="Rate plan code (optional)">
-                <Input value={r.otaRatePlanCode} disabled={!editable} onChange={(e) => setRows(rows.map((x, n) => (n === i ? { ...x, otaRatePlanCode: e.target.value } : x)))} />
-              </Field>
-              <Checkbox label="Active" checked={r.active} disabled={!editable} onChange={(e) => setRows(rows.map((x, n) => (n === i ? { ...x, active: e.target.checked } : x)))} className="pb-2" />
+            <div key={i} className="grid items-center gap-3 rounded-lg bg-slate-50/80 p-3 ring-1 ring-inset ring-slate-100 sm:grid-cols-[1fr_1fr_0.8fr_auto_auto]">
+              <Select aria-label="Room category" value={r.categoryId} disabled={!editable} onChange={(e) => setRows(rows.map((x, n) => (n === i ? { ...x, categoryId: e.target.value } : x)))}>
+                <option value="">Choose…</option>
+                {categories.data?.map((c) => (
+                  <option key={c._id} value={c._id}>
+                    {c.name}
+                  </option>
+                ))}
+              </Select>
+              <Input aria-label={roomTypeLabel} placeholder={roomTypeLabel} value={r.otaRoomTypeCode} disabled={!editable} onChange={(e) => setRows(rows.map((x, n) => (n === i ? { ...x, otaRoomTypeCode: e.target.value } : x)))} />
+              <Input aria-label="Rate plan code" placeholder="e.g. EP" value={r.otaRatePlanCode} disabled={!editable} onChange={(e) => setRows(rows.map((x, n) => (n === i ? { ...x, otaRatePlanCode: e.target.value } : x)))} />
+              <Checkbox label="Active" checked={r.active} disabled={!editable} onChange={(e) => setRows(rows.map((x, n) => (n === i ? { ...x, active: e.target.checked } : x)))} className="w-16" />
               {editable ? (
-                <Button size="icon" variant="ghost" className="mb-0.5 text-rose-600" aria-label="Remove mapping" onClick={() => setRows(rows.filter((_, n) => n !== i))}>
+                <Button size="icon" variant="ghost" className="text-slate-400 hover:text-rose-600" aria-label="Remove mapping" onClick={() => setRows(rows.filter((_, n) => n !== i))}>
                   <Trash2 className="h-4 w-4" />
                 </Button>
-              ) : null}
+              ) : (
+                <span className="w-8" />
+              )}
             </div>
           ))}
         </div>
       )}
+      {unmapped.length && rows.length ? <p className="mt-3 text-xs text-slate-500">Not mapped: {unmapped.map((c) => c.name).join(', ')}. Their bookings are not shared and free rooms are not sent.</p> : null}
     </Card>
   );
 }
 
+/* ───────── Bookings sent (website / front desk → channel manager) ───────── */
+
+const PUSH_TONE = { PENDING: 'sky', SENT: 'emerald', FAILED: 'rose', SKIPPED: 'gray' } as const;
+const TYPE_LABEL = { RESERVATION_NEW: 'New', RESERVATION_MODIFIED: 'Changed', RESERVATION_CANCELLED: 'Cancelled' } as const;
+
+function SentTab({ conn, editable }: { conn: ChannelConnectionDTO; editable: boolean }) {
+  const [status, setStatus] = useState('');
+  const [page, setPage] = useState(1);
+  const pushes = useQuery({
+    queryKey: ['channel-pushes', conn._id, status, page],
+    queryFn: () => api<Paged<ChannelReservationPushDTO>>('/admin/channels/pushes', { query: { connectionId: conn._id, status: status || undefined, page, pageSize: 25 } }),
+    placeholderData: (p) => p,
+    refetchInterval: 30_000,
+  });
+  const retry = useAction((id: string) => api<ChannelReservationPushDTO>(`/admin/channels/pushes/${id}/retry`, { method: 'POST' }), {
+    success: (r) => (r.status === 'SENT' ? `${r.bookingRef} sent to ${conn.name}` : `Still ${r.status.toLowerCase()}${r.error ? `: ${r.error}` : ''}`),
+    invalidate: [['channel-pushes'], ['channels'], ['channel', conn._id]],
+  });
+  return (
+    <Card
+      title="Bookings sent"
+      description={`Website and front-desk bookings shared with ${conn.name}. Changes and cancellations are sent automatically.`}
+      bodyClassName="p-0"
+      actions={
+        <Select className="w-40" value={status} onChange={(e) => (setStatus(e.target.value), setPage(1))} aria-label="Status">
+          <option value="">All</option>
+          {RESERVATION_PUSH_STATUSES.map((s) => (
+            <option key={s} value={s}>
+              {humanize(s)}
+            </option>
+          ))}
+        </Select>
+      }
+    >
+      <DataTable
+        rows={pushes.data?.items}
+        loading={pushes.isFetching}
+        error={pushes.isError ? pushes.error : undefined}
+        rowKey={(p) => p._id}
+        empty={{ title: 'Nothing sent yet', description: 'Bookings appear here once the connection is active and a booking is made or changed on the website or at the front desk.' }}
+        columns={[
+          {
+            key: 'ref',
+            header: 'Booking',
+            cell: (p) => (
+              <div>
+                <Link to={`/bookings/${p.bookingId}`} className="font-mono text-xs font-medium text-indigo-600 hover:underline">
+                  {p.bookingRef}
+                </Link>
+                <p className="text-xs text-slate-500">{p.guestName}</p>
+              </div>
+            ),
+          },
+          { key: 'stay', header: 'Stay', cell: (p) => <span className="whitespace-nowrap text-[13px]">{fmtDate(p.checkIn)} → {fmtDate(p.checkOut)}</span> },
+          {
+            key: 'last',
+            header: 'Last sent',
+            cell: (p) =>
+              p.version ? (
+                <span className="text-[13px]">
+                  {TYPE_LABEL[p.type]} <span className="text-slate-400">· v{p.version}</span>
+                </span>
+              ) : (
+                <span className="text-[13px] text-slate-400">—</span>
+              ),
+          },
+          { key: 'status', header: 'Status', cell: (p) => <Badge tone={PUSH_TONE[p.status]}>{humanize(p.status)}</Badge> },
+          {
+            key: 'when',
+            header: 'Updated',
+            cell: (p) =>
+              p.error && p.status !== 'SENT' ? (
+                <span className="block max-w-xs truncate text-xs text-rose-600" title={p.error}>
+                  {p.error}
+                </span>
+              ) : (
+                <span className="whitespace-nowrap text-xs text-slate-500">{fmtRelative(p.sentAt ?? p.updatedAt)}</span>
+              ),
+          },
+          {
+            key: 'act',
+            header: <span className="sr-only">Actions</span>,
+            align: 'right',
+            cell: (p) =>
+              editable && (p.status === 'FAILED' || p.status === 'SKIPPED') ? (
+                <Button size="sm" variant="subtle" loading={retry.isPending && retry.variables === p._id} onClick={() => retry.mutate(p._id)}>
+                  Retry
+                </Button>
+              ) : null,
+          },
+        ]}
+      />
+      {pushes.data ? <Pagination page={page} pageSize={25} total={pushes.data.total} onChange={setPage} /> : null}
+    </Card>
+  );
+}
+
+/* ───────── Bookings received (channel manager → us) ───────── */
+
 function EventPayload({ id, onClose }: { id: string | null; onClose: () => void }) {
   const event = useQuery({ queryKey: ['channel-events', 'one', id], queryFn: () => api<ChannelEventDTO & { payload: unknown }>(`/admin/channels/events/${id}`), enabled: !!id });
   return (
-    <Modal open={!!id} onClose={onClose} title="Inbound event" size="xl">
+    <Modal open={!!id} onClose={onClose} title="Received booking" size="xl">
       <QueryState query={event}>
         {(e) => (
-          <div className="space-y-3">
+          <div className="space-y-4">
             <KeyValue
               items={[
                 ['Event ID', <span key="i" className="font-mono">{e.eventId}</span>],
                 ['Type', humanize(e.type)],
                 ['Reservation', e.otaReservationId],
-                ['Status', e.status],
+                ['Status', humanize(e.status)],
                 ['Attempts', e.attempts],
                 ['Received', fmtDateTime(e.receivedAt)],
-                ...(e.error ? ([['Error', <span key="e" className="text-rose-600">{e.error}</span>]] as [string, React.ReactNode][]) : []),
+                ...(e.error ? ([['Problem', <span key="e" className="text-rose-600">{e.error}</span>]] as [string, ReactNode][]) : []),
               ]}
             />
-            <pre className="max-h-[50vh] overflow-auto rounded-md bg-slate-900 p-3 text-xs text-slate-100">{JSON.stringify(e.payload, null, 2)}</pre>
+            <pre className="max-h-[50vh] overflow-auto rounded-lg bg-slate-900 p-3 text-xs text-slate-100">{JSON.stringify(e.payload, null, 2)}</pre>
           </div>
         )}
       </QueryState>
@@ -271,7 +516,7 @@ function EventPayload({ id, onClose }: { id: string | null; onClose: () => void 
   );
 }
 
-function EventsTab({ conn, editable }: { conn: ChannelConnectionDTO; editable: boolean }) {
+function ReceivedTab({ conn, editable }: { conn: ChannelConnectionDTO; editable: boolean }) {
   const [status, setStatus] = useState('');
   const [page, setPage] = useState(1);
   const [viewing, setViewing] = useState<string | null>(null);
@@ -281,20 +526,22 @@ function EventsTab({ conn, editable }: { conn: ChannelConnectionDTO; editable: b
     placeholderData: (p) => p,
   });
   const retry = useAction((id: string) => api<{ status: string; error?: string; bookingRef?: string }>(`/admin/channels/events/${id}/retry`, { method: 'POST' }), {
-    success: (r) => (r.status === 'PROCESSED' ? `Processed${r.bookingRef ? ` → ${r.bookingRef}` : ''}` : `Still ${r.status.toLowerCase()}: ${r.error ?? ''}`),
+    success: (r) => (r.status === 'PROCESSED' ? `Booked${r.bookingRef ? ` → ${r.bookingRef}` : ''}` : `Still ${r.status.toLowerCase()}: ${r.error ?? ''}`),
     invalidate: [['channel-events'], ['channels'], ['bookings']],
   });
   const tone = { RECEIVED: 'sky', PROCESSED: 'emerald', FAILED: 'rose', IGNORED: 'gray' } as const;
+  const label = { RECEIVED: 'Received', PROCESSED: 'Booked', FAILED: 'Needs attention', IGNORED: 'Ignored' } as const;
   return (
     <Card
-      title="Inbound reservation events"
+      title="OTA bookings received"
+      description="Each one is booked against the shared inventory. If no room is free it is flagged, never overbooked — free a room, then retry."
       bodyClassName="p-0"
       actions={
-        <Select className="w-40" value={status} onChange={(e) => (setStatus(e.target.value), setPage(1))} aria-label="Status">
-          <option value="">All statuses</option>
+        <Select className="w-44" value={status} onChange={(e) => (setStatus(e.target.value), setPage(1))} aria-label="Status">
+          <option value="">All</option>
           {CHANNEL_EVENT_STATUSES.map((s) => (
             <option key={s} value={s}>
-              {humanize(s)}
+              {label[s]}
             </option>
           ))}
         </Select>
@@ -305,18 +552,18 @@ function EventsTab({ conn, editable }: { conn: ChannelConnectionDTO; editable: b
         loading={events.isFetching}
         error={events.isError ? events.error : undefined}
         rowKey={(e) => e._id}
-        empty={{ title: 'No events received yet' }}
+        empty={{ title: 'No bookings received yet', description: `They appear here once ${conn.name} sends bookings to the webhook.` }}
         columns={[
           { key: 'at', header: 'Received', cell: (e) => <span className="whitespace-nowrap text-xs">{fmtDateTime(e.receivedAt)}</span> },
-          { key: 'type', header: 'Type', cell: (e) => humanize(e.type.replace('RESERVATION_', '')) },
-          { key: 'res', header: 'Reservation', cell: (e) => <span className="font-mono text-xs">{e.otaReservationId}</span> },
-          { key: 'status', header: 'Status', cell: (e) => <Badge tone={tone[e.status]}>{humanize(e.status)}</Badge> },
+          { key: 'type', header: 'Change', cell: (e) => humanize(e.type.replace('RESERVATION_', '')) },
+          { key: 'res', header: 'OTA reservation', cell: (e) => <span className="font-mono text-xs">{e.otaReservationId}</span> },
+          { key: 'status', header: 'Status', cell: (e) => <Badge tone={tone[e.status]}>{label[e.status]}</Badge> },
           {
             key: 'result',
             header: 'Result',
             cell: (e) =>
-              e.bookingId ? (
-                <Link to={`/bookings/${e.bookingId}`} className="font-mono text-xs text-indigo-600 hover:underline">
+              e.bookingId && e.status !== 'FAILED' ? (
+                <Link to={`/bookings/${e.bookingId}`} className="font-mono text-xs font-medium text-indigo-600 hover:underline">
                   {e.bookingRef}
                 </Link>
               ) : e.error ? (
@@ -327,7 +574,6 @@ function EventsTab({ conn, editable }: { conn: ChannelConnectionDTO; editable: b
                 '—'
               ),
           },
-          { key: 'att', header: 'Attempts', align: 'right', cell: (e) => e.attempts },
           {
             key: 'act',
             header: <span className="sr-only">Actions</span>,
@@ -335,7 +581,7 @@ function EventsTab({ conn, editable }: { conn: ChannelConnectionDTO; editable: b
             cell: (e) => (
               <span className="inline-flex gap-1">
                 <Button size="sm" variant="ghost" onClick={() => setViewing(e._id)}>
-                  Payload
+                  Details
                 </Button>
                 {editable && e.status === 'FAILED' ? (
                   <Button size="sm" variant="subtle" loading={retry.isPending && retry.variables === e._id} onClick={() => retry.mutate(e._id)}>
@@ -353,6 +599,8 @@ function EventsTab({ conn, editable }: { conn: ChannelConnectionDTO; editable: b
   );
 }
 
+/* ───────── Activity log ───────── */
+
 function LogsTab({ conn }: { conn: ChannelConnectionDTO }) {
   const [operation, setOperation] = useState('');
   const [status, setStatus] = useState('');
@@ -365,19 +613,20 @@ function LogsTab({ conn }: { conn: ChannelConnectionDTO }) {
   const tone = { SUCCESS: 'emerald', FAILED: 'rose', PARTIAL: 'amber', SKIPPED: 'gray' } as const;
   return (
     <Card
-      title="Synchronisation log"
+      title="Activity log"
+      description="Every message sent and received, kept for 180 days."
       bodyClassName="p-0"
       actions={
         <>
           <Select className="w-48" value={operation} onChange={(e) => (setOperation(e.target.value), setPage(1))} aria-label="Operation">
-            <option value="">All operations</option>
+            <option value="">All activity</option>
             {SYNC_OPERATIONS.map((o) => (
               <option key={o} value={o}>
                 {humanize(o)}
               </option>
             ))}
           </Select>
-          <Select className="w-36" value={status} onChange={(e) => (setStatus(e.target.value), setPage(1))} aria-label="Status">
+          <Select className="w-36" value={status} onChange={(e) => (setStatus(e.target.value), setPage(1))} aria-label="Result">
             <option value="">All results</option>
             {SYNC_STATUSES.map((s) => (
               <option key={s} value={s}>
@@ -394,15 +643,22 @@ function LogsTab({ conn }: { conn: ChannelConnectionDTO }) {
         loading={logs.isFetching}
         error={logs.isError ? logs.error : undefined}
         rowKey={(l) => l._id}
-        empty={{ title: 'No synchronisation activity yet' }}
+        empty={{ title: 'No activity yet' }}
         columns={[
           { key: 'at', header: 'When', cell: (l) => <span className="whitespace-nowrap text-xs">{fmtDateTime(l.startedAt)}</span> },
-          { key: 'dir', header: 'Direction', cell: (l) => <Badge tone={l.direction === 'INBOUND' ? 'sky' : 'indigo'}>{humanize(l.direction)}</Badge> },
-          { key: 'op', header: 'Operation', cell: (l) => humanize(l.operation) },
+          { key: 'dir', header: 'Direction', cell: (l) => <Badge tone={l.direction === 'INBOUND' ? 'sky' : 'indigo'}>{l.direction === 'INBOUND' ? 'Received' : 'Sent'}</Badge> },
+          { key: 'op', header: 'Activity', cell: (l) => humanize(l.operation) },
           { key: 'status', header: 'Result', cell: (l) => <Badge tone={tone[l.status]}>{humanize(l.status)}</Badge> },
-          { key: 'items', header: 'Items', align: 'right', cell: (l) => l.items },
-          { key: 'sum', header: 'Detail', cell: (l) => <span className="block max-w-md truncate text-xs text-slate-600" title={l.error ?? l.summary}>{l.error ? <span className="text-rose-600">{l.error}</span> : l.summary ?? '—'}</span> },
-          { key: 'ms', header: 'Duration', align: 'right', cell: (l) => <span className="text-xs tabular">{l.durationMs != null ? `${l.durationMs} ms` : '—'}</span> },
+          {
+            key: 'sum',
+            header: 'Detail',
+            cell: (l) => (
+              <span className="block max-w-md truncate text-xs text-slate-600" title={l.error ?? l.summary}>
+                {l.error ? <span className="text-rose-600">{l.error}</span> : (l.summary ?? '—')}
+              </span>
+            ),
+          },
+          { key: 'ms', header: 'Time', align: 'right', cell: (l) => <span className="text-xs tabular text-slate-500">{l.durationMs != null ? `${l.durationMs} ms` : '—'}</span> },
         ]}
       />
       {logs.data ? <Pagination page={page} pageSize={25} total={logs.data.total} onChange={setPage} /> : null}
@@ -410,69 +666,14 @@ function LogsTab({ conn }: { conn: ChannelConnectionDTO }) {
   );
 }
 
-function ReconcileTab({ conn }: { conn: ChannelConnectionDTO }) {
-  const report = useQuery({ queryKey: ['channel', conn._id, 'reconcile'], queryFn: () => api<ReconcileReport>(`/admin/channels/${conn._id}/reconcile`) });
-  return (
-    <QueryState query={report}>
-      {(r) => (
-        <div className="space-y-6">
-          <Notice tone="gray">
-            {r.pullReconciliationSupported
-              ? 'This channel supports pulling its reservation list for comparison.'
-              : 'This connection delivers reservations by webhook only, so reconciliation shows what needs attention on our side: failed inbound events, pending availability/rate pushes and the latest bookings from this channel.'}
-          </Notice>
-          <div className="grid gap-4 md:grid-cols-3">
-            <Card title="Failed events">
-              <p className="text-2xl font-semibold text-slate-900 tabular">{r.failedEvents.length}</p>
-              <p className="text-xs text-slate-500">Retry them from the Events tab once the cause is fixed.</p>
-            </Card>
-            <Card title="Pending ARI push">
-              {r.pendingAri ? (
-                <p className="text-sm text-slate-700">
-                  {fmtDate(r.pendingAri.from)} → {fmtDate(r.pendingAri.to)} · {r.pendingAri.categoryIds.length} categor{r.pendingAri.categoryIds.length === 1 ? 'y' : 'ies'}
-                </p>
-              ) : (
-                <p className="text-sm text-emerald-700">Nothing pending</p>
-              )}
-            </Card>
-            <Card title="Last sync attempt">
-              {r.lastLogs[0] ? (
-                <p className="text-sm text-slate-700">
-                  {humanize(r.lastLogs[0].operation)} — {humanize(r.lastLogs[0].status)} {fmtRelative(r.lastLogs[0].startedAt)}
-                </p>
-              ) : (
-                <p className="text-sm text-slate-500">Never</p>
-              )}
-            </Card>
-          </div>
-          <Card title="Recent bookings from this connection" bodyClassName="p-0">
-            <DataTable
-              dense
-              rows={r.recentBookings}
-              rowKey={(b) => b._id}
-              empty={{ title: 'No bookings from this connection yet' }}
-              columns={[
-                { key: 'ref', header: 'Booking', cell: (b) => <Link to={`/bookings/${b._id}`} className="font-mono text-xs text-indigo-600 hover:underline">{b.ref}</Link> },
-                { key: 'ota', header: 'OTA reservation', cell: (b) => <span className="font-mono text-xs">{b.channelRef?.otaReservationId ?? '—'}</span> },
-                { key: 'guest', header: 'Guest', cell: (b) => b.guest.name },
-                { key: 'stay', header: 'Stay', cell: (b) => `${fmtDate(b.checkIn)} → ${fmtDate(b.checkOut)}` },
-                { key: 'status', header: 'Status', cell: (b) => humanize(b.status) },
-                { key: 'total', header: 'Total', align: 'right', cell: (b) => <span className="tabular">{money(b.pricing.grandTotal)}</span> },
-              ]}
-            />
-          </Card>
-        </div>
-      )}
-    </QueryState>
-  );
-}
+/* ───────── Dialogs ───────── */
 
 function SyncDialog({ conn, open, onClose }: { conn: ChannelConnectionDTO; open: boolean; onClose: () => void }) {
   const today = useToday();
   const [from, setFrom] = useState(today);
   const [to, setTo] = useState('');
   const sync = useAction(() => api<{ days: number }>(`/admin/channels/${conn._id}/sync`, { method: 'POST', body: { from, ...(to ? { to } : {}) } }), {
-    success: (r) => (r.days ? `Pushed ${r.days} room-type nights` : 'Nothing to push (connection inactive, no mappings or push disabled)'),
+    success: (r) => (r.days ? `Sent ${r.days} room-type nights to ${conn.name}` : 'Nothing to send (connection inactive, no mappings or sending switched off)'),
     invalidate: [['channels'], ['channel', conn._id], ['channel-logs']],
     onSuccess: onClose,
   });
@@ -480,18 +681,19 @@ function SyncDialog({ conn, open, onClose }: { conn: ChannelConnectionDTO; open:
     <Modal
       open={open}
       onClose={onClose}
-      title="Push availability, rates and restrictions now"
+      title="Send free rooms now"
+      description="Normally sent automatically a few seconds after any booking, hold, block or price change."
       size="sm"
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
           <Button variant="primary" icon={Send} loading={sync.isPending} onClick={() => sync.mutate()}>
-            Push now
+            Send now
           </Button>
         </>
       }
     >
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid gap-4 sm:grid-cols-2">
         <Field label="From night">
           <Input type="date" value={from} min={today} onChange={(e) => e.target.value && setFrom(e.target.value)} />
         </Field>
@@ -499,10 +701,11 @@ function SyncDialog({ conn, open, onClose }: { conn: ChannelConnectionDTO; open:
           <Input type="date" value={to} min={from} onChange={(e) => setTo(e.target.value)} />
         </Field>
       </div>
-      <p className="mt-3 text-xs text-slate-500">Changes are also pushed automatically a few seconds after any booking, block, restriction or price change.</p>
     </Modal>
   );
 }
+
+/* ───────── Page ───────── */
 
 export default function ChannelDetail() {
   const { id = '' } = useParams();
@@ -512,12 +715,12 @@ export default function ChannelDetail() {
   const [syncOpen, setSyncOpen] = useState(false);
   const [secret, setSecret] = useState<string | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
-  const conn = useQuery({ queryKey: ['channel', id], queryFn: () => api<ChannelConnectionDTO>(`/admin/channels/${id}`) });
+  const conn = useQuery({ queryKey: ['channel', id], queryFn: () => api<ChannelConnectionDTO>(`/admin/channels/${id}`), refetchInterval: 60_000 });
   const adapters = useQuery({ queryKey: ['channels', 'adapters'], queryFn: () => api<ChannelAdapterInfoDTO[]>('/admin/channels/adapters'), staleTime: 10 * 60_000 });
   const manage = can('channels:manage');
 
   const setStatus = useAction((status: 'ACTIVE' | 'PAUSED' | 'DRAFT') => api<ChannelConnectionDTO>(`/admin/channels/${id}/status`, { method: 'POST', body: { status } }), {
-    success: (_c, s) => ({ ACTIVE: 'Connection activated — a full sync was scheduled', PAUSED: 'Connection paused', DRAFT: 'Connection moved to draft' })[s],
+    success: (_c, s) => ({ ACTIVE: 'Connection activated — a full availability sync was scheduled', PAUSED: 'Connection paused', DRAFT: 'Connection moved back to setup' })[s],
     invalidate: [['channels'], ['channel', id]],
     onSuccess: () => setStatusError(null),
     onError: (err) => setStatusError(err instanceof ApiError ? err.message : errorMessage(err)),
@@ -530,6 +733,10 @@ export default function ChannelDetail() {
     invalidate: [['channel', id]],
     onSuccess: (r) => setSecret(r.secret),
   });
+  const shareUpcoming = useAction(() => api<{ queued: number }>(`/admin/channels/${id}/share-upcoming`, { method: 'POST' }), {
+    success: (r) => (r.queued ? `Sharing ${r.queued} upcoming booking${r.queued > 1 ? 's' : ''} — see Bookings sent` : 'Every upcoming booking has already been shared'),
+    invalidate: [['channel-pushes'], ['channel', id]],
+  });
   const remove = useAction(() => api(`/admin/channels/${id}`, { method: 'DELETE' }), {
     success: 'Connection deleted',
     invalidate: [['channels']],
@@ -540,19 +747,25 @@ export default function ChannelDetail() {
   if (conn.isError) return <ErrorState error={conn.error} onRetry={() => void conn.refetch()} />;
   const c = conn.data;
   const adapter = adapters.data?.find((a) => a.channel === c.channel);
-  const isGeneric = c.channel === 'GENERIC_API';
+  const attention = (c.stats?.failedPushes ?? 0) + (c.stats?.failedEvents ?? 0);
 
   return (
     <div>
-      <Link to="/channels" className="mb-3 inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800">
-        <ArrowLeft className="h-4 w-4" /> Channels
+      <Link to="/channels" className="mb-4 inline-flex items-center gap-1.5 text-sm font-medium text-slate-500 hover:text-slate-900">
+        <ArrowLeft className="h-4 w-4" /> Channel manager
       </Link>
       <PageHeader
         title={c.name}
-        description={`${adapter?.displayName ?? CHANNEL_LABELS[c.channel]}${c.propertyCode ? ` · property ${c.propertyCode}` : ''}`}
+        description={connectionSubtitle(c, adapter)}
         actions={
-          manage ? (
+          manage && c.supported ? (
             <>
+              <Button icon={RefreshCcw} loading={test.isPending} onClick={() => test.mutate()}>
+                Test
+              </Button>
+              <Button icon={Send} onClick={() => setSyncOpen(true)} disabled={c.status !== 'ACTIVE'}>
+                Sync now
+              </Button>
               {c.status !== 'ACTIVE' ? (
                 <Button variant="primary" icon={Play} loading={setStatus.isPending && setStatus.variables === 'ACTIVE'} onClick={() => setStatus.mutate('ACTIVE')}>
                   Activate
@@ -562,125 +775,104 @@ export default function ChannelDetail() {
                   Pause
                 </Button>
               )}
-              {c.status === 'PAUSED' ? (
-                <Button variant="ghost" onClick={() => setStatus.mutate('DRAFT')}>
-                  Back to draft
-                </Button>
-              ) : null}
-              <Button icon={RefreshCcw} loading={test.isPending} onClick={() => test.mutate()} disabled={adapter?.availability !== 'AVAILABLE'}>
-                Test
-              </Button>
-              <Button icon={Send} onClick={() => setSyncOpen(true)} disabled={c.status !== 'ACTIVE'}>
-                Sync now
-              </Button>
-              {isGeneric ? (
-                <Button
-                  icon={KeyRound}
-                  onClick={async () => {
-                    if (await confirmAction({ title: 'Rotate the webhook secret?', message: 'The old secret stops working immediately; update the sending system with the new one.', tone: 'danger', confirmLabel: 'Rotate' }))
-                      rotate.mutate();
-                  }}
-                >
-                  Rotate secret
-                </Button>
-              ) : null}
-              <Button
-                variant="ghost"
-                className="text-rose-600"
-                icon={Trash2}
-                onClick={async () => {
-                  if (await confirmAction({ title: `Delete “${c.name}”?`, message: 'Only connections without bookings can be deleted; pause it otherwise.', tone: 'danger', confirmLabel: 'Delete' }))
-                    remove.mutate();
-                }}
-              >
-                Delete
-              </Button>
+              <MoreMenu
+                actions={[
+                  {
+                    label: 'Share upcoming bookings',
+                    icon: Share2,
+                    disabled: c.status !== 'ACTIVE' || !c.settings.pushReservations,
+                    onSelect: async () => {
+                      if (
+                        await confirmAction({
+                          title: 'Share upcoming bookings?',
+                          message: `Sends every current and future website / front-desk booking not yet shared to ${c.name}. Skip this if staff already entered those bookings in ${c.name} by hand — they would appear twice there.`,
+                          confirmLabel: 'Share bookings',
+                        })
+                      )
+                        shareUpcoming.mutate();
+                    },
+                  },
+                  {
+                    label: 'Rotate webhook secret',
+                    icon: KeyRound,
+                    hidden: !c.webhookUrl,
+                    onSelect: async () => {
+                      if (await confirmAction({ title: 'Rotate the webhook secret?', message: `The old secret stops working immediately; send the new one to ${c.name}.`, tone: 'danger', confirmLabel: 'Rotate' })) rotate.mutate();
+                    },
+                  },
+                  { label: 'Back to setup', icon: Undo2, hidden: c.status !== 'PAUSED', onSelect: () => setStatus.mutate('DRAFT') },
+                  {
+                    label: 'Delete connection',
+                    icon: Trash2,
+                    tone: 'danger',
+                    onSelect: async () => {
+                      if (await confirmAction({ title: `Delete “${c.name}”?`, message: 'Only connections without bookings can be deleted; pause it otherwise.', tone: 'danger', confirmLabel: 'Delete' })) remove.mutate();
+                    },
+                  },
+                ]}
+              />
             </>
           ) : null
         }
       >
-        <div className="mt-2 flex flex-wrap gap-1.5">
+        <div className="mt-3 flex flex-wrap gap-1.5">
           <ConnectionStatusBadge status={c.status} />
-          {adapter ? <AvailabilityBadge availability={adapter.availability} /> : null}
-          {c.health.consecutiveFailures ? <Badge tone="rose">{c.health.consecutiveFailures} consecutive failures</Badge> : null}
+          {c.health.consecutiveFailures ? <Badge tone="rose">{c.health.consecutiveFailures} failed in a row</Badge> : null}
+          {attention ? <Badge tone="amber">{attention} need attention</Badge> : null}
         </div>
       </PageHeader>
+
+      {!c.supported ? (
+        <Notice tone="amber" className="mb-6">
+          Direct {CHANNEL_LABELS[c.channel]} connections are no longer used: OTAs only connect through a channel manager. Manage this OTA in Stayflexi and delete this connection.
+        </Notice>
+      ) : null}
       {statusError ? (
         <Notice tone="rose" className="mb-4">
           {statusError}
         </Notice>
       ) : null}
-      {c.health.lastError ? (
-        <Notice tone="amber" className="mb-4">
+      {c.health.lastError && c.health.consecutiveFailures ? (
+        <Notice tone="rose" className="mb-6">
           Last error {c.health.lastErrorAt ? fmtRelative(c.health.lastErrorAt) : ''}: {c.health.lastError}
         </Notice>
       ) : null}
+
+      {c.supported ? <SetupChecklist conn={c} adapter={adapter} /> : null}
+
       <Tabs
-        className="mb-4"
+        className="mb-6"
         value={tab}
         onChange={setTab}
         tabs={[
           { value: 'overview', label: 'Overview' },
-          { value: 'mappings', label: 'Mappings', count: c.mappings.length },
-          { value: 'events', label: 'Inbound events' },
-          { value: 'logs', label: 'Sync log' },
-          { value: 'reconcile', label: 'Reconciliation' },
+          { value: 'mappings', label: 'Room mapping', count: c.mappings.filter((m) => m.active).length },
+          { value: 'sent', label: 'Bookings sent', ...(c.stats?.failedPushes ? { count: c.stats.failedPushes } : {}) },
+          { value: 'received', label: 'OTA bookings received', ...(c.stats?.failedEvents ? { count: c.stats.failedEvents } : {}) },
+          { value: 'logs', label: 'Activity log' },
         ]}
       />
       {tab === 'overview' ? (
-        <div className="grid gap-6 xl:grid-cols-2">
-          <div className="space-y-6">
-            <SettingsForm conn={c} adapter={adapter} editable={manage} />
-            <CredentialsForm conn={c} adapter={adapter} editable={manage} />
+        <div className="grid gap-6 xl:grid-cols-5">
+          <div className="space-y-6 xl:col-span-3">
+            <SettingsForm conn={c} adapter={adapter} editable={manage && c.supported} />
+            <CredentialsForm conn={c} adapter={adapter} editable={manage && c.supported} />
           </div>
-          <div className="space-y-6">
-            <Card title="Status">
-              <KeyValue
-                items={[
-                  ['Availability pushed', c.lastSync.availabilityAt ? fmtDateTime(c.lastSync.availabilityAt) : 'never'],
-                  ['Rates pushed', c.lastSync.ratesAt ? fmtDateTime(c.lastSync.ratesAt) : 'never'],
-                  ['Last reservation received', c.lastSync.reservationsAt ? fmtDateTime(c.lastSync.reservationsAt) : 'never'],
-                  ['Last result', c.lastSync.lastStatus ? humanize(c.lastSync.lastStatus) : '—'],
-                  ['Bookings (30 days)', c.stats?.bookings30d ?? 0],
-                  ['Revenue (30 days)', money(c.stats?.revenue30d ?? 0)],
-                  ['Failed events', c.stats?.failedEvents ?? 0],
-                ]}
-              />
-            </Card>
-            {adapter && adapter.availability !== 'AVAILABLE' ? (
-              <Card title="Partner access required">
-                <p className="text-sm leading-relaxed text-slate-600">{adapter.accessNotes}</p>
-                <p className="mt-2 text-sm text-slate-600">Until access is granted, record these bookings from New booking (source OTA) or relay them through a Generic API connection.</p>
-              </Card>
-            ) : null}
-            {c.webhookUrl ? (
-              <Card title="Webhook contract" description="Give the sending system this URL, the secret and the format below.">
-                <Field label="Webhook URL">
-                  <div className="flex gap-2">
-                    <Input readOnly value={c.webhookUrl} className="font-mono text-xs" />
-                    <Button icon={Copy} onClick={() => copy(c.webhookUrl!, 'URL copied')}>
-                      Copy
-                    </Button>
-                  </div>
-                </Field>
-                <p className="mt-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Headers</p>
-                <pre className="mt-1 overflow-x-auto rounded-md bg-slate-900 p-3 text-xs text-slate-100">{SIGNING}</pre>
-                <div className="mt-3 flex items-center justify-between">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Example body</p>
-                  <Button size="sm" variant="ghost" icon={Copy} onClick={() => copy(EXAMPLE_PAYLOAD, 'Example copied')}>
-                    Copy
-                  </Button>
-                </div>
-                <pre className="mt-1 max-h-80 overflow-auto rounded-md bg-slate-900 p-3 text-xs text-slate-100">{EXAMPLE_PAYLOAD}</pre>
+          <div className="space-y-6 xl:col-span-2">
+            <SyncStatusCard conn={c} />
+            <WebhookCard conn={c} />
+            {adapter ? (
+              <Card title="Getting API access">
+                <p className="text-[13px] leading-relaxed text-slate-600">{adapter.accessNotes}</p>
               </Card>
             ) : null}
           </div>
         </div>
       ) : null}
-      {tab === 'mappings' ? <MappingsEditor conn={c} editable={manage} /> : null}
-      {tab === 'events' ? <EventsTab conn={c} editable={manage} /> : null}
+      {tab === 'mappings' ? <MappingsEditor conn={c} adapter={adapter} editable={manage && c.supported} /> : null}
+      {tab === 'sent' ? <SentTab conn={c} editable={manage} /> : null}
+      {tab === 'received' ? <ReceivedTab conn={c} editable={manage} /> : null}
       {tab === 'logs' ? <LogsTab conn={c} /> : null}
-      {tab === 'reconcile' ? <ReconcileTab conn={c} /> : null}
       <SyncDialog conn={c} open={syncOpen} onClose={() => setSyncOpen(false)} />
       <SecretReveal secret={secret} webhookUrl={c.webhookUrl} onClose={() => setSecret(null)} />
     </div>

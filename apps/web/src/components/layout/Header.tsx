@@ -8,9 +8,9 @@ import { logout } from '@/lib/auth';
 import { useAuth } from '@/lib/auth-store';
 import { cn } from '@/lib/format';
 import { useSite } from '@/lib/queries';
-import { ButtonLink } from '../ui/Button';
 import { useFocusTrap } from '../ui/Dialog';
 import { Popover } from '../ui/Popover';
+import { BookNowLink } from '@/components/booking/StayflexiEngine';
 
 const NAV = [
   { to: '/rooms', label: 'Rooms' },
@@ -128,9 +128,9 @@ export function Header() {
           <AccountMenu light={light} />
           {/* Wrapper carries the responsive display rule (the button's own display class would win). */}
           <div className="hidden sm:block">
-            <ButtonLink to="/rooms" variant={light ? 'light' : 'primary'} size="sm">
+            <BookNowLink variant={light ? 'light' : 'primary'} size="sm">
               Book now
-            </ButtonLink>
+            </BookNowLink>
           </div>
           <button type="button" onClick={() => setMenuOpen(true)} className={cn('p-2 lg:hidden', light ? 'text-white' : 'text-ink')} aria-label="Open menu" aria-expanded={menuOpen}>
             <Menu className="h-6 w-6" />
@@ -183,9 +183,9 @@ export function Header() {
                     </Link>
                   )}
                 </nav>
-                <ButtonLink to="/rooms" className="mt-auto w-full" size="lg">
+                <BookNowLink className="mt-auto w-full" size="lg" onClick={() => setMenuOpen(false)}>
                   Book your stay
-                </ButtonLink>
+                </BookNowLink>
               </motion.div>
             </motion.div>
           )}

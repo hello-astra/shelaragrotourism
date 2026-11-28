@@ -1,5 +1,6 @@
 import type { Permission } from '@hms/shared';
 import {
+  ArrowLeftRight,
   BadgeIndianRupee,
   BarChart3,
   BedDouble,
@@ -11,7 +12,6 @@ import {
   FileSpreadsheet,
   Globe,
   LayoutDashboard,
-  Network,
   Percent,
   ScrollText,
   Settings,
@@ -49,13 +49,13 @@ export const NAV: { group: string; items: NavItem[] }[] = [
     ],
   },
   {
-    group: 'Inventory',
+    group: 'Rooms & rates',
     items: [
       { to: '/rooms', label: 'Rooms', icon: BedDouble, perms: ['rooms:read'] },
       { to: '/inventory', label: 'Inventory', icon: CalendarDays, perms: ['inventory:read'] },
       { to: '/pricing', label: 'Pricing', icon: Percent, perms: ['pricing:read'] },
       { to: '/promotions', label: 'Promotions', icon: Tag, perms: ['promotions:manage'] },
-      { to: '/channels', label: 'Channels', icon: Network, perms: ['channels:read'] },
+      { to: '/channels', label: 'Channel manager', icon: ArrowLeftRight, perms: ['channels:read'] },
     ],
   },
   {
@@ -63,7 +63,7 @@ export const NAV: { group: string; items: NavItem[] }[] = [
     items: [{ to: '/content', label: 'Content', icon: Globe, perms: ['content:manage'] }],
   },
   {
-    group: 'Admin',
+    group: 'Administration',
     items: [
       { to: '/users', label: 'Users', icon: Users, perms: ['users:manage'] },
       { to: '/roles', label: 'Roles', icon: Shield, perms: ['roles:manage'] },

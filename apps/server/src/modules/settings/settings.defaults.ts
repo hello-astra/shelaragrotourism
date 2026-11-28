@@ -85,5 +85,9 @@ export const DEFAULT_SETTINGS: SettingsDTO = {
   channels: {
     defaultRateAdjustmentPercent: 0,
     ariPushDebounceSeconds: 5,
+    // The website uses this system's checkout (payments stay on the website) until switched.
+    websiteBookingMode: 'NATIVE',
+    bookingEngineUrl: '',
+    bookingEngineDisplay: 'EMBED',
   },
 };

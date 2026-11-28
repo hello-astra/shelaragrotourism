@@ -28,10 +28,11 @@ import {
   type SettingsDTO,
 } from '@hms/shared';
 import { BookingStatusBadge, PaymentStatusBadge, SourceBadge, TxnStatusBadge } from '@/components/domain';
-import { confirmAction, confirmDialog } from '@/components/overlay';
+import { confirmAction, confirmDialog, MoreMenu } from '@/components/overlay';
 import { PriceBreakdown } from '@/components/QuoteSummary';
 import { DataTable } from '@/components/table';
 import { Badge, Button, Card, cn, EmptyState, KeyValue, Notice, PageHeader, QueryState, Textarea } from '@/components/ui';
+import { BookingChannelSync } from '@/pages/channels/BookingSync';
 import { api } from '@/lib/api';
 import { useCan } from '@/lib/auth';
 import { fmtDate, fmtDateTime, fmtRelative, humanize, methodLabel, money, useToday } from '@/lib/format';
@@ -225,7 +226,7 @@ export default function BookingDetail() {
 
         return (
           <div>
-            <Link to="/bookings" className="mb-3 inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800">
+            <Link to="/bookings" className="mb-4 inline-flex items-center gap-1.5 text-sm font-medium text-slate-500 hover:text-slate-900">
               <ArrowLeft className="h-4 w-4" /> Bookings
             </Link>
             <PageHeader
@@ -238,9 +239,6 @@ export default function BookingDetail() {
               description={`${fmtDate(b.checkIn, true)} → ${fmtDate(b.checkOut, true)} · ${b.nights} night${b.nights > 1 ? 's' : ''} · ${b.rooms.length} room${b.rooms.length > 1 ? 's' : ''} · ${b.adults} adult${b.adults > 1 ? 's' : ''}${b.children ? `, ${b.children} child${b.children > 1 ? 'ren' : ''}` : ''}`}
               actions={
                 <>
-                  <Link to={`/bookings/${b._id}/invoice`} target="_blank">
-                    <Button icon={Printer}>Invoice</Button>
-                  </Link>
                   {canStatus && b.status === 'PENDING' ? (
                     <Button variant="subtle" loading={status.isPending && status.variables === 'confirm'} onClick={() => runStatus('confirm')}>
                       Confirm
@@ -256,16 +254,17 @@ export default function BookingDetail() {
                       Check out
                     </Button>
                   ) : null}
-                  {canStatus && (b.status === 'PENDING' || b.status === 'CONFIRMED') && arrived ? (
-                    <Button icon={UserX} onClick={() => setDialog('noShow')}>
-                      No-show
-                    </Button>
-                  ) : null}
                   {can('bookings:cancel') && (b.status === 'PENDING' || b.status === 'CONFIRMED') ? (
-                    <Button variant="danger" icon={XCircle} onClick={() => setDialog('cancel')}>
+                    <Button icon={XCircle} className="text-rose-600 hover:text-rose-700" onClick={() => setDialog('cancel')}>
                       Cancel
                     </Button>
                   ) : null}
+                  <MoreMenu
+                    actions={[
+                      { label: 'Print invoice', icon: Printer, onSelect: () => window.open(`/bookings/${b._id}/invoice`, '_blank', 'noopener') },
+                      { label: 'Mark as no-show', icon: UserX, hidden: !(canStatus && (b.status === 'PENDING' || b.status === 'CONFIRMED') && arrived), onSelect: () => setDialog('noShow') },
+                    ]}
+                  />
                 </>
               }
             >
@@ -627,6 +626,8 @@ export default function BookingDetail() {
                   />
                   {b.legacy?.remarks ? <p className="mt-2 text-xs text-slate-500">Excel remark: {b.legacy.remarks}</p> : null}
                 </Card>
+
+                <BookingChannelSync booking={b} />
 
                 <Card title="Internal remarks">
                   {b.remarks.length ? (

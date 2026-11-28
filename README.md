@@ -1,15 +1,15 @@
 # Hotel Management System
 
-A production-oriented hotel platform that replaces an Excel booking register and, over time, an external channel manager. It has three parts:
+A production-oriented hotel platform that replaces an Excel booking register and works alongside the hotel's channel manager (**Stayflexi**). It has three parts:
 
-* **Reservation & inventory engine.** One transactional booking engine serves the website, front desk and OTA channels, so the same room can never be sold twice.
-* **Admin dashboard.** Bookings, front desk, payments (cash, UPI and bank kept separate), the Excel-style register, monthly financial summaries, analytics, rooms, pricing, promotions, channels, website content, users and roles, audit, notifications and settings.
+* **Reservation & inventory engine.** One transactional booking engine serves the website, front desk and OTA bookings relayed by Stayflexi, so the same room can never be sold twice.
+* **Admin dashboard.** Bookings, front desk, payments (cash, UPI and bank kept separate), the Excel-style register, monthly financial summaries, analytics, rooms, pricing, promotions, the channel manager connection, website content, users and roles, audit, notifications and settings.
 * **Guest website.** A premium booking site: live availability, room details, checkout with a timed room hold, UPI payment references, booking lookup, cancellation requests, plus blog, offers, FAQ, contact and feedback pages, and an FAQ chat assistant (deterministic, no LLM) that logs the questions it can't answer.
 
 | | |
 |---|---|
 | Stack | TypeScript everywhere · Node 20+/Express 5 · MongoDB (replica set, transactions) + Mongoose · Redis + BullMQ · Socket.IO · zod · React 19 + Vite + Tailwind CSS 4 · TanStack Query + Zustand |
-| Docs | [docs/](docs/README.md): architecture, data model, API, booking engine, finance rules, OTA integration, front-end, milestones, operations |
+| Docs | [docs/](docs/README.md): architecture, data model, API, booking engine, finance rules, channel manager (Stayflexi) integration, front-end, milestones, operations |
 | API docs | `http://localhost:4000/api/docs` (OpenAPI 3.1 generated from the route registry) |
 
 ## Quick start
@@ -82,11 +82,11 @@ scripts/        Local MongoDB replica-set helper
 * **Holds & idempotency.** Checkout holds expire automatically. `Idempotency-Key` handling plus unique keys on bookings, payments and OTA events make retries and webhook redeliveries harmless.
 * **Money.** Integer paise throughout. Revenue comes from bookings and collections come from payment transactions, so nothing is recognised twice. Bank (UPI/transfer) and cash ("Balance with Kaka") are separate ledgers. The period and collections conventions are configurable and documented in [docs/05-financials.md](docs/05-financials.md).
 * **Excel migration.** The booking register reproduces the original columns, and the importer reads the existing workbook (preview → commit, duplicate-safe). Completed stays are imported as history; current and future stays go through the booking engine.
-* **OTAs.** A channel-neutral adapter layer with debounced ARI pushes, an idempotent reservation inbox, overbooking alerts and retry. The **Generic API** adapter (signed JSON) is fully working today. MakeMyTrip, Agoda, Booking.com, Expedia and others are registered as *requires partner access* and refuse to activate, because their supply APIs are partner-only (researched; see [docs/06-ota-integration.md](docs/06-ota-integration.md)).
+* **OTAs through Stayflexi.** OTAs only grant API access to channel managers, so this system connects to Stayflexi, never to an OTA directly. Two-way sync: website and front-desk bookings (booking details only, never payment data) and free rooms per night go to Stayflexi; OTA bookings come back through an idempotent webhook inbox with overbooking alerts and retry. Echoes of our own bookings are recognised, not double-booked. The website can instead embed Stayflexi's booking engine. See [docs/06-ota-integration.md](docs/06-ota-integration.md).
 
 ## Tests
 
-`npm test` runs 73 server integration tests against a real (in-memory) MongoDB replica set, plus 8 shared unit tests. They cover:
+`npm test` runs 91 server integration tests against a real (in-memory) MongoDB replica set, plus 8 shared unit tests. They cover:
 
 * concurrent booking races: overselling, overlapping stays, holds vs staff bookings, simultaneous room moves;
 * website checkout, idempotent replay and key reuse, hold expiry, restrictions;
@@ -95,7 +95,7 @@ scripts/        Local MongoDB replica-set helper
 * register and monthly summary under each finance convention, and OTA commission treatment;
 * pricing rules, promotions, coupons (including atomic usage limits) and tax slabs;
 * authentication (refresh rotation and reuse detection) and RBAC;
-* OTA webhooks: signatures, duplicate delivery, modifications, stale versions, cancellations, overbooking alerts, ARI push to a live endpoint, partner gating;
+* channel manager sync: signed / token webhooks, duplicate delivery, modifications, stale versions, cancellations, overbooking alerts, availability push, website / front-desk bookings shared without payment data (new, changed, cancelled), echo detection, retries, the website booking-engine mode;
 * the legacy Excel import;
 * the FAQ assistant: each matching layer, unrelated questions falling through, missed-question logging, retraining, and FAQs from before the assistant existed.
 
@@ -112,7 +112,7 @@ Most tests also assert that inventory counters reconcile exactly with bookings a
   * a coupon that the website then accepts;
   * room blocks;
   * publishing website content and seeing it on the guest site;
-  * channel activation, testing and the one-time webhook secret;
+  * Stayflexi connection activation and testing, and connecting another channel manager with its one-time webhook secret;
   * a custom role that only sees and reaches what it is granted.
 * **Website:**
   * search → hold → checkout with a coupon → confirmation → UPI reference;
@@ -127,7 +127,7 @@ For faster iteration on specs, start that stack yourself and run with `E2E_REUSE
 
 ## Known limitations / next steps
 
-* **OTA partner adapters.** MakeMyTrip, Agoda, Booking.com, Expedia and the others need partner API access, specifications and certification from each OTA before they can be implemented. Until then, use the Generic API connection (e.g. relayed by the current channel manager) or record OTA bookings manually; they share the same inventory.
+* **Stayflexi API specification.** Stayflexi issues its API (Flex API) to customers through their account manager; it is not public. The Stayflexi adapter speaks this system's documented contract until then, and only its three wire functions change once the specification is in hand ([docs/06-ota-integration.md](docs/06-ota-integration.md#66-the-contract)). Until the connection is active, record OTA bookings manually; they share the same inventory.
 * **Payments are recorded, not collected.** This version has no gateway: guests pay cash or UPI, submit the UTR, and staff verify it.
 * **Email and WhatsApp delivery.** These need `SMTP_*` / `WHATSAPP_*` configuration (and approved WhatsApp templates). Until then, messages are stored in the outbox as `SKIPPED` and staff alerts appear in-app.
 * **Docker.** The images and compose file are written but have not been built here.

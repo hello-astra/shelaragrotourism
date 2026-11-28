@@ -505,6 +505,11 @@ export const publicContentRoutes = defineModule({
             },
             guaranteePolicy: guaranteePolicyLines(settings),
             today: await hotelToday(),
+            // How guests book: this site's checkout, or the hotel's Stayflexi booking engine.
+            engine:
+              settings.channels.websiteBookingMode === 'STAYFLEXI_EMBED' && settings.channels.bookingEngineUrl
+                ? { mode: 'STAYFLEXI_EMBED' as const, url: settings.channels.bookingEngineUrl, display: settings.channels.bookingEngineDisplay }
+                : { mode: 'NATIVE' as const },
           },
         };
       },

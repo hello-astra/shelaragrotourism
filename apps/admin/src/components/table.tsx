@@ -61,7 +61,7 @@ export function DataTable<T>({
                   key={c.key}
                   scope="col"
                   className={cn(
-                    'sticky top-0 z-10 whitespace-nowrap border-b border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold uppercase tracking-wide text-slate-500',
+                    'sticky top-0 z-10 whitespace-nowrap border-b border-slate-200/80 bg-slate-50/80 px-4 py-2.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500 backdrop-blur first:pl-5 last:pr-5',
                     align(c.align),
                     c.headerClassName,
                   )}
@@ -101,10 +101,10 @@ export function DataTable<T>({
               <tr
                 key={rowKey(row, i)}
                 onClick={onRowClick ? () => onRowClick(row) : undefined}
-                className={cn(onRowClick && 'cursor-pointer hover:bg-indigo-50/40', loading && 'opacity-60', rowClassName?.(row))}
+                className={cn('transition-colors', onRowClick && 'cursor-pointer hover:bg-slate-50', loading && 'opacity-60', rowClassName?.(row))}
               >
                 {columns.map((c) => (
-                  <td key={c.key} className={cn('border-b border-slate-100 px-3 align-middle text-slate-700', dense ? 'py-1.5' : 'py-2.5', align(c.align), c.className)}>
+                  <td key={c.key} className={cn('border-b border-slate-100 px-4 align-middle text-slate-700 first:pl-5 last:pr-5', dense ? 'py-2' : 'py-3', align(c.align), c.className)}>
                     {c.cell(row, i)}
                   </td>
                 ))}
@@ -123,7 +123,7 @@ export function Pagination({ page, pageSize, total, onChange, onPageSizeChange }
   const from = total ? (page - 1) * pageSize + 1 : 0;
   const to = Math.min(total, page * pageSize);
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-3 py-2.5 text-sm text-slate-600">
+    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-5 py-3 text-sm text-slate-500">
       <span className="tabular">
         {from}–{to} of {total}
       </span>

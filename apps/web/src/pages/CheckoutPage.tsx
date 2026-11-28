@@ -10,6 +10,7 @@ import { z } from 'zod';
 import { HoldCountdown } from '@/components/booking/BookingBits';
 import { PhoneVerify, phoneDigits } from '@/components/booking/PhoneVerify';
 import { PriceBreakdown, quoteBreakdown } from '@/components/booking/PriceBreakdown';
+import { StayflexiEnginePage } from '@/components/booking/StayflexiEngine';
 import { Button, ButtonLink } from '@/components/ui/Button';
 import { Field, Input, Textarea } from '@/components/ui/Field';
 import { EmptyState, Notice } from '@/components/ui/States';
@@ -44,7 +45,15 @@ type FormValues = z.infer<typeof schema>;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** /book: this site's checkout, or the hotel's Stayflexi booking engine when the website is switched to it. */
 export default function CheckoutPage() {
+  const { data: site } = useSite();
+  const engine = site?.booking.engine;
+  if (engine?.mode === 'STAYFLEXI_EMBED') return <StayflexiEnginePage engine={engine} />;
+  return <NativeCheckout />;
+}
+
+function NativeCheckout() {
   const { data: site } = useSite();
   const booking = site!.booking;
   const user = useAuth((s) => s.user);

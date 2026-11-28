@@ -26,6 +26,8 @@ export interface PublicBookingSettings {
   /** The same rules in plain language. */
   guaranteePolicy: string[];
   today: string;
+  /** NATIVE: this site's checkout. STAYFLEXI_EMBED: booking happens in the hotel's Stayflexi booking engine. */
+  engine: { mode: 'NATIVE' } | { mode: 'STAYFLEXI_EMBED'; url: string; display: 'EMBED' | 'NEW_TAB' };
 }
 
 export interface PhoneVerificationStart {

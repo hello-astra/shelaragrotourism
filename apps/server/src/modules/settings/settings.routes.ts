@@ -1,11 +1,13 @@
 import { z } from 'zod';
 import {
   ADVANCE_RULES,
+  BOOKING_ENGINE_DISPLAYS,
   CANCELLATION_MODES,
   COLLECTIONS_BASES,
   FINANCE_PERIOD_BASES,
   GUEST_PAYMENT_METHODS,
   PAYMENT_METHODS,
+  WEBSITE_BOOKING_MODES,
   type SettingsDTO,
 } from '@hms/shared';
 import { badRequest } from '@/core/errors';
@@ -114,6 +116,9 @@ const sectionSchemas = {
     .object({
       defaultRateAdjustmentPercent: z.number().min(-50).max(100),
       ariPushDebounceSeconds: z.number().int().min(1).max(300),
+      websiteBookingMode: z.enum(WEBSITE_BOOKING_MODES),
+      bookingEngineUrl: z.string().trim().max(500).url().refine((u) => /^https:\/\//i.test(u), 'Use the https:// link from Stayflexi').or(z.literal('')),
+      bookingEngineDisplay: z.enum(BOOKING_ENGINE_DISPLAYS),
     })
     .partial(),
 };
@@ -122,6 +127,13 @@ type Section = keyof typeof sectionSchemas;
 
 /** Rules that span several fields of a section, checked against the merged (stored + patch) values. */
 async function assertSectionConsistent(section: Section, patch: Record<string, unknown>): Promise<void> {
+  if (section === 'channels') {
+    const next = { ...(await getSettings()).channels, ...patch } as SettingsDTO['channels'];
+    if (next.websiteBookingMode === 'STAYFLEXI_EMBED' && !next.bookingEngineUrl) {
+      throw badRequest('VALIDATION_ERROR', 'Add your Stayflexi booking-engine link before switching the website to it');
+    }
+    return;
+  }
   if (section !== 'guarantee') return;
   const next = { ...(await getSettings()).guarantee, ...patch } as SettingsDTO['guarantee'];
   if (next.reconfirmHours > 0 && next.reconfirmDeadlineHours >= next.reconfirmHours) {

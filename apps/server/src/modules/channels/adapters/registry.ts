@@ -1,9 +1,18 @@
 import type { ChannelAdapterInfoDTO, ChannelCode } from '@hms/shared';
 import { genericAdapter } from './generic.adapter';
-import { partnerAdapters } from './partner.adapters';
+import { stayflexiAdapter } from './stayflexi.adapter';
 import type { ChannelAdapter } from './types';
 
-const adapters = new Map<ChannelCode, ChannelAdapter>([[genericAdapter.channel, genericAdapter], ...partnerAdapters.map((a) => [a.channel, a] as const)]);
+/*
+ * Channel managers only. OTAs grant API access to certified channel managers, not to individual
+ * hotels, so OTA inventory is managed through the channel manager (Stayflexi) — see
+ * docs/06-ota-integration.md. Connections created for direct OTA adapters before this change
+ * have no adapter: they are listed as unsupported and can only be deleted.
+ */
+const adapters = new Map<ChannelCode, ChannelAdapter>([
+  [stayflexiAdapter.channel, stayflexiAdapter],
+  [genericAdapter.channel, genericAdapter],
+]);
 
 export function getAdapter(channel: ChannelCode): ChannelAdapter | undefined {
   return adapters.get(channel);
@@ -18,10 +27,11 @@ export function listAdapters(): ChannelAdapterInfoDTO[] {
   return [...adapters.values()].map((a) => ({
     channel: a.channel,
     displayName: a.displayName,
-    availability: a.availability,
     description: a.description,
     capabilities: a.capabilities,
     credentialFields: a.credentialFields,
     accessNotes: a.accessNotes,
+    roomTypeLabel: a.roomTypeLabel,
+    propertyCodeLabel: a.propertyCodeLabel,
   }));
 }

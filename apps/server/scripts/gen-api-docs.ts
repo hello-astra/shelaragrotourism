@@ -44,7 +44,7 @@ for (const [code, status, meaning] of [
   ['DUPLICATE_OTA_RESERVATION', 409, 'A booking already exists for that OTA reservation id'],
   ['STAY_RESTRICTED', 422, 'Stop-sell, min/max stay or closed-to-arrival/departure (`details.reasons`)'],
   ['COUPON_*', 422, 'Coupon invalid, expired, exhausted or not applicable'],
-  ['CHANNEL_REQUIRES_PARTNER_ACCESS', 503, 'The OTA adapter cannot run without partner API access'],
+  ['OWN_BOOKING_CHANGED', 422, 'The channel manager reported a change to a website / front-desk booking; staff review it instead of applying it automatically'],
   ['RATE_LIMITED', 429, 'Too many requests'],
 ]) {
   out.push(`| \`${code}\` | ${status} | ${meaning} |`);

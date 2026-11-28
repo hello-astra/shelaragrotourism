@@ -1,4 +1,4 @@
-import { X } from 'lucide-react';
+import { MoreHorizontal, X, type LucideIcon } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { create } from 'zustand';
@@ -130,7 +130,7 @@ export function Popover({
         <div
           ref={panelRef}
           role={role}
-          className={cn('absolute z-40 mt-2 max-w-[calc(100vw-1rem)] rounded-lg border border-slate-200 bg-white shadow-lg', align === 'end' ? 'right-0' : 'left-0', className)}
+          className={cn('animate-in absolute z-40 mt-2 max-w-[calc(100vw-1rem)] rounded-xl border border-slate-200/80 bg-white shadow-pop', align === 'end' ? 'right-0' : 'left-0', className)}
         >
           {children}
         </div>
@@ -166,9 +166,9 @@ export function Modal({ open, onClose, title, description, children, footer, siz
       aria-labelledby={titleId}
       aria-describedby={description ? descriptionId : undefined}
     >
-      <div className="absolute inset-0 bg-slate-900/40" onClick={onClose} />
-      <div ref={ref} className={cn('relative flex max-h-[92dvh] w-full flex-col rounded-t-xl bg-white shadow-xl sm:rounded-xl', SIZES[size])}>
-        <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-5 py-4">
+      <div className="absolute inset-0 bg-slate-900/40 backdrop-blur-[2px]" onClick={onClose} />
+      <div ref={ref} className={cn('animate-in relative flex max-h-[92dvh] w-full flex-col rounded-t-2xl bg-white shadow-pop sm:rounded-2xl', SIZES[size])}>
+        <div className="flex items-start justify-between gap-4 border-b border-slate-100 px-6 py-4">
           <div>
             <h2 id={titleId} className="text-base font-semibold text-slate-900">
               {title}
@@ -183,8 +183,8 @@ export function Modal({ open, onClose, title, description, children, footer, siz
             <X className="h-4 w-4" />
           </Button>
         </div>
-        <div className="flex-1 overflow-y-auto px-5 py-4">{children}</div>
-        {footer ? <div className="flex flex-wrap justify-end gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3">{footer}</div> : null}
+        <div className="flex-1 overflow-y-auto px-6 py-5">{children}</div>
+        {footer ? <div className="flex flex-wrap justify-end gap-2 rounded-b-2xl border-t border-slate-100 bg-slate-50/70 px-6 py-3.5">{footer}</div> : null}
       </div>
     </div>,
     document.body,
@@ -275,5 +275,54 @@ export function ConfirmHost() {
         </Field>
       ) : null}
     </Modal>
+  );
+}
+
+export interface MenuAction {
+  label: ReactNode;
+  icon?: LucideIcon;
+  onSelect: () => void;
+  tone?: 'default' | 'danger';
+  disabled?: boolean;
+  hidden?: boolean;
+}
+
+/** "More" button that tucks secondary actions into a menu, keeping page headers uncluttered. */
+export function MoreMenu({ actions, label = 'More actions', className }: { actions: MenuAction[]; label?: string; className?: string }) {
+  const [open, setOpen] = useState(false);
+  const visible = actions.filter((a) => !a.hidden);
+  if (!visible.length) return null;
+  return (
+    <Popover
+      open={open}
+      onClose={() => setOpen(false)}
+      role="menu"
+      className={cn('w-56 py-1.5', className)}
+      trigger={
+        <Button size="icon" variant="secondary" className="h-9 w-9" aria-label={label} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+          <MoreHorizontal className="h-4 w-4" />
+        </Button>
+      }
+    >
+      {visible.map((a, i) => (
+        <button
+          key={i}
+          type="button"
+          role="menuitem"
+          disabled={a.disabled}
+          onClick={() => {
+            setOpen(false);
+            a.onSelect();
+          }}
+          className={cn(
+            'flex w-full items-center gap-2.5 px-3 py-2 text-left text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50',
+            a.tone === 'danger' ? 'text-rose-600 hover:bg-rose-50' : 'text-slate-700 hover:bg-slate-50',
+          )}
+        >
+          {a.icon ? <a.icon className="h-4 w-4 shrink-0 opacity-80" aria-hidden /> : null}
+          {a.label}
+        </button>
+      ))}
+    </Popover>
   );
 }

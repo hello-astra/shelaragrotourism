@@ -33,7 +33,7 @@
 | `DUPLICATE_OTA_RESERVATION` | 409 | A booking already exists for that OTA reservation id |
 | `STAY_RESTRICTED` | 422 | Stop-sell, min/max stay or closed-to-arrival/departure (`details.reasons`) |
 | `COUPON_*` | 422 | Coupon invalid, expired, exhausted or not applicable |
-| `CHANNEL_REQUIRES_PARTNER_ACCESS` | 503 | The OTA adapter cannot run without partner API access |
+| `OWN_BOOKING_CHANGED` | 422 | The channel manager reported a change to a website / front-desk booking; staff review it instead of applying it automatically |
 | `RATE_LIMITED` | 429 | Too many requests |
 
 ## Auth
@@ -260,13 +260,16 @@ Booking register (Excel replacement), monthly financial summary and exports
 
 ## Channels
 
-OTA / channel-manager connections, mappings, sync and inbound reservations
+Channel-manager connection (Stayflexi): two-way sync of bookings and availability, mappings, logs. OTAs are reached through the channel manager.
 
 | Method | Path | Access | Summary |
 |---|---|---|---|
-| GET | `/api/v1/admin/channels/adapters` | `channels:read` | Available integration adapters and their access status |
+| GET | `/api/v1/admin/channels/adapters` | `channels:read` | Supported channel managers |
 | GET | `/api/v1/admin/channels` | `channels:read` | Connections with health and 30-day stats |
-| POST | `/api/v1/admin/channels` | `channels:manage` | Create a connection (starts as DRAFT). A webhook secret is generated and returned once when needed. |
+| POST | `/api/v1/admin/channels` | `channels:manage` | Connect a channel manager (starts as DRAFT). A webhook secret is generated and returned once. |
+| PUT | `/api/v1/admin/channels/booking-engine` | `channels:manage` | Choose how guests book on the website: this system’s checkout, or the embedded Stayflexi booking engine |
+| GET | `/api/v1/admin/channels/pushes` | `channels:read` | Website / front-desk bookings shared with the channel manager (latest state per booking) |
+| POST | `/api/v1/admin/channels/pushes/:id/retry` | `channels:manage` | Send a booking to the channel manager again now (e.g. after fixing a mapping) |
 | GET | `/api/v1/admin/channels/logs` | `channels:read` | Synchronisation log |
 | GET | `/api/v1/admin/channels/events` | `channels:read` | Inbound reservation events (inbox) |
 | GET | `/api/v1/admin/channels/events/:id` | `channels:read` | One inbound event with its normalised payload |
@@ -274,9 +277,10 @@ OTA / channel-manager connections, mappings, sync and inbound reservations
 | GET | `/api/v1/admin/channels/:id` | `channels:read` | Connection detail |
 | PATCH | `/api/v1/admin/channels/:id` | `channels:manage` | Update name, property code, sync settings or credentials (credentials are encrypted at rest and never returned) |
 | PUT | `/api/v1/admin/channels/:id/mappings` | `channels:manage` | Replace room-type / rate-plan mappings |
-| POST | `/api/v1/admin/channels/:id/status` | `channels:manage` | Activate, pause or return a connection to draft (partner adapters cannot be activated without access) |
+| POST | `/api/v1/admin/channels/:id/status` | `channels:manage` | Activate, pause or return a connection to draft (needs at least one room mapping to activate) |
 | POST | `/api/v1/admin/channels/:id/test` | `channels:manage` | Test the connection |
-| POST | `/api/v1/admin/channels/:id/sync` | `channels:manage` | Push availability, rates and restrictions now |
+| POST | `/api/v1/admin/channels/:id/sync` | `channels:manage` | Push availability (and rates / restrictions when enabled) now |
+| POST | `/api/v1/admin/channels/:id/share-upcoming` | `channels:manage` | Share all current and upcoming website / front-desk bookings not yet sent (first sync after connecting) |
 | POST | `/api/v1/admin/channels/:id/rotate-secret` | `channels:manage` | Generate a new inbound webhook secret (returned once) |
 | GET | `/api/v1/admin/channels/:id/reconcile` | `channels:read` | Reconciliation report: failed events, pending ARI, recent bookings, last sync attempts |
 | DELETE | `/api/v1/admin/channels/:id` | `channels:manage` | Delete a connection without bookings |
@@ -334,4 +338,4 @@ Inbound channel webhooks (raw body, verified by the connection’s adapter)
 | POST | `/api/v1/admin/notifications/inbox/read-all` | staff | Mark all staff in-app notifications as read |
 | POST | `/api/v1/admin/notifications/:id/retry` | `notifications:read` | Retry a failed or skipped notification |
 
-_181 endpoints._
+_185 endpoints._

@@ -26,10 +26,23 @@ export const CHANNEL_CODES = [
   'CLEARTRIP',
   'EASEMYTRIP',
   'YATRA',
+  'STAYFLEXI',
   'GENERIC_API',
   'OTHER_OTA',
 ] as const;
 export type ChannelCode = (typeof CHANNEL_CODES)[number];
+
+/**
+ * Channel managers this system connects to. OTAs are never connected directly (they
+ * only grant API access to certified channel managers); the channel manager
+ * distributes our availability to them and relays their reservations back.
+ */
+export const CHANNEL_MANAGER_CODES = ['STAYFLEXI', 'GENERIC_API'] as const satisfies readonly ChannelCode[];
+export type ChannelManagerCode = (typeof CHANNEL_MANAGER_CODES)[number];
+
+/** Selling channels a relayed or manually recorded OTA booking can be attributed to. */
+export const OTA_CHANNEL_CODES = ['MAKEMYTRIP', 'GOIBIBO', 'AGODA', 'BOOKING_COM', 'EXPEDIA', 'AIRBNB', 'CLEARTRIP', 'EASEMYTRIP', 'YATRA', 'OTHER_OTA'] as const satisfies readonly ChannelCode[];
+export type OtaChannelCode = (typeof OTA_CHANNEL_CODES)[number];
 
 export const CHANNEL_LABELS: Record<ChannelCode, string> = {
   DIRECT: 'Direct',
@@ -42,6 +55,7 @@ export const CHANNEL_LABELS: Record<ChannelCode, string> = {
   CLEARTRIP: 'Cleartrip',
   EASEMYTRIP: 'EaseMyTrip',
   YATRA: 'Yatra',
+  STAYFLEXI: 'Stayflexi',
   GENERIC_API: 'Generic API',
   OTHER_OTA: 'Other OTA',
 };
@@ -149,6 +163,7 @@ export const SYNC_OPERATIONS = [
   'PUSH_AVAILABILITY',
   'PUSH_RATES',
   'PUSH_RESTRICTIONS',
+  'PUSH_RESERVATION',
   'FETCH_RESERVATIONS',
   'RECEIVE_WEBHOOK',
   'PROCESS_RESERVATION',
@@ -159,6 +174,23 @@ export type SyncOperation = (typeof SYNC_OPERATIONS)[number];
 
 export const SYNC_STATUSES = ['SUCCESS', 'FAILED', 'PARTIAL', 'SKIPPED'] as const;
 export type SyncStatus = (typeof SYNC_STATUSES)[number];
+
+/** Outbound reservation pushes (website / front-desk bookings shared with the channel manager). */
+export const RESERVATION_PUSH_STATUSES = ['PENDING', 'SENT', 'FAILED', 'SKIPPED'] as const;
+export type ReservationPushStatus = (typeof RESERVATION_PUSH_STATUSES)[number];
+
+/**
+ * How guests book on the website:
+ * NATIVE — this system's booking engine and checkout (payments stay on the website); bookings and
+ *          availability are synchronised two-way with the channel manager.
+ * STAYFLEXI_EMBED — the website shows Stayflexi's booking engine instead; Stayflexi owns availability,
+ *          checkout and payment for website guests.
+ */
+export const WEBSITE_BOOKING_MODES = ['NATIVE', 'STAYFLEXI_EMBED'] as const;
+export type WebsiteBookingMode = (typeof WEBSITE_BOOKING_MODES)[number];
+
+export const BOOKING_ENGINE_DISPLAYS = ['EMBED', 'NEW_TAB'] as const;
+export type BookingEngineDisplay = (typeof BOOKING_ENGINE_DISPLAYS)[number];
 
 export const NOTIFICATION_EVENTS = [
   'BOOKING_CONFIRMED',

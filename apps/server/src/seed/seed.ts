@@ -204,14 +204,13 @@ async function main() {
     { name: 'Corporate Travel Desk', email: 'travel@example.com', phone: '+91 22 5555 0000', subject: 'Offsite for 18 people in February', message: 'We are planning a two-night offsite for 18 people in the second week of February. Please share a group quote including meals and a meeting room.' },
   ]);
 
-  /* ── Channel connections ── */
-  const relay = await createConnection({ channel: 'GENERIC_API', name: 'Channel manager relay', settings: { defaultSourceChannel: 'MAKEMYTRIP' } }, staff);
+  /* ── Channel manager (Stayflexi). Draft: the hotel ID, API endpoint and key come from Stayflexi. ── */
+  const stayflexi = await createConnection({ channel: 'STAYFLEXI', name: 'Stayflexi', propertyCode: '' }, staff);
   await setMappings(
-    relay.connection._id,
-    categories.map((c, i) => ({ categoryId: c.id, otaRoomTypeCode: ['VVRM', 'TTRM'][i], otaRatePlanCode: 'EP' })),
+    stayflexi.connection._id,
+    categories.map((c, i) => ({ categoryId: c.id, otaRoomTypeCode: ['VVRM', 'TTRM'][i] })),
     staff,
   );
-  await createConnection({ channel: 'MAKEMYTRIP', name: 'MakeMyTrip (awaiting partner access)', propertyCode: '' }, staff);
 
   /* ── Bookings ── */
   const otaChannels: ChannelCode[] = ['MAKEMYTRIP', 'AGODA', 'BOOKING_COM', 'GOIBIBO'];
@@ -358,7 +357,7 @@ Seed complete: ${created} bookings, ${categories.reduce((s, c) => s + c.roomIds.
   Guest website     ${env.WEB_URL}
     Guest account   guest@example.com / Guest!2026
   API docs          ${env.API_PUBLIC_URL}/api/docs
-  Generic API webhook secret (shown once): ${relay.generatedSecret}
+  Stayflexi webhook secret (shown once — or rotate it in Channel manager): ${stayflexi.generatedSecret}
 `);
   await disconnectMongo();
   process.exit(0);

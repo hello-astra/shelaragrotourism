@@ -9,6 +9,7 @@ import type { SearchParams } from '@/lib/types';
 import { Button } from '../ui/Button';
 import { Popover, useMediaQuery } from '../ui/Popover';
 import { Stepper } from '../ui/Stepper';
+import { useBookingEngine } from '@/components/booking/StayflexiEngine';
 
 const fmt = (d: DateOnly) => toLocalDate(d).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
 
@@ -181,6 +182,7 @@ export function GuestsField({
 /** Dates + guests + search. Navigates to /rooms with the search in the URL (or calls onSearch). */
 export function SearchBar({ initial, onSearch, variant = 'hero', className }: { initial?: SearchParams | null; onSearch?: (s: SearchParams) => void; variant?: 'hero' | 'bar'; className?: string }) {
   const navigate = useNavigate();
+  const bookingEngine = useBookingEngine();
   const [dates, setDates] = useState<{ checkIn: DateOnly | null; checkOut: DateOnly | null }>({ checkIn: initial?.checkIn ?? null, checkOut: initial?.checkOut ?? null });
   const [guests, setGuests] = useState({ adults: initial?.adults ?? 2, children: initial?.children ?? 0, rooms: initial?.rooms ?? 1 });
   const [error, setError] = useState<string | null>(null);
@@ -198,6 +200,8 @@ export function SearchBar({ initial, onSearch, variant = 'hero', className }: { 
       return;
     }
     setError(null);
+    // The hotel's Stayflexi booking engine (when the site is switched to it) handles the search itself.
+    if (bookingEngine.open()) return;
     const search: SearchParams = { checkIn: dates.checkIn, checkOut: dates.checkOut, ...guests };
     if (onSearch) onSearch(search);
     else navigate(`/rooms?${new URLSearchParams(searchToParams(search))}`);

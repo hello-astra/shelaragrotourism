@@ -18,6 +18,7 @@ import { cn, extraGuestPerNight, guestsLabel, plural, restrictionMessage, roundR
 import { useAvailability, useCategories, useSite } from '@/lib/queries';
 import { usePageMeta } from '@/lib/seo';
 import type { PublicCategory, SearchParams, SelectedRoom } from '@/lib/types';
+import { useBookingEngine } from '@/components/booking/StayflexiEngine';
 
 const BUDGETS = [
   { value: '', label: 'Any budget' },
@@ -101,6 +102,7 @@ export default function RoomsPage() {
   const categories = useCategories();
   const categoryMap = useMemo(() => new Map((categories.data ?? []).map((c) => [c._id, c])), [categories.data]);
   const checkout = useCheckout();
+  const bookingEngine = useBookingEngine();
   const [selection, setSelection] = useState<SelectedRoom[]>([]);
   const [busy, setBusy] = useState(false);
   const [holdError, setHoldError] = useState<string | null>(null);
@@ -154,6 +156,7 @@ export default function RoomsPage() {
   const remove = (key: string) => setSelection((s) => s.filter((r) => r.key !== key));
 
   const continueToBook = async () => {
+    if (bookingEngine.open()) return; // Stayflexi booking engine: no hold of our own
     if (!search || !selection.length) return;
     setBusy(true);
     setHoldError(null);

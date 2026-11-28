@@ -15,6 +15,7 @@ import { cn, fromLocalDate, plural, restrictionMessage, roundRupee, searchFromPa
 import { useAvailability, useCategory, useCategoryCalendar, useSite, type CalendarDay } from '@/lib/queries';
 import { usePageMeta } from '@/lib/seo';
 import type { SearchParams } from '@/lib/types';
+import { useBookingEngine } from '@/components/booking/StayflexiEngine';
 
 const RatesContext = createContext<Map<string, CalendarDay>>(new Map());
 
@@ -47,6 +48,7 @@ export default function RoomDetailPage() {
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const checkout = useCheckout();
+  const bookingEngine = useBookingEngine();
   const category = useCategory(slug);
   const search = useMemo(() => searchFromParams(params, booking.today), [params, booking.today]);
   const [guests, setGuests] = useState({ adults: search?.adults ?? 2, children: search?.children ?? 0, rooms: search?.rooms ?? 1 });
@@ -121,6 +123,7 @@ export default function RoomDetailPage() {
   };
 
   const reserve = async () => {
+    if (bookingEngine.open()) return; // Stayflexi booking engine: no hold of our own
     if (!effectiveSearch || !option) return;
     setBusy(true);
     setError(null);
