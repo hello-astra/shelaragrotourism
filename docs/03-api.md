@@ -15,7 +15,7 @@
 | Errors | `{ "error": { "code": "ROOM_NOT_AVAILABLE", "message": "…", "details": …, "requestId": "…" } }` |
 | Pagination | `page` (1-based) and `pageSize` (≤ 200); list responses are `{ items, total, page, pageSize }` |
 | Rate limits | Per IP and class (default 300/min; auth 20/15 min; public writes 30/min; exports 10/min; webhooks 600/min) — `RateLimit` headers are returned |
-| Guest booking access | `X-Booking-Token` returned by checkout and booking lookup (2 h) |
+| Guest booking access | `X-Booking-Token` returned by checkout and booking lookup (24 h). Links in guest messages carry a token valid until a week after check-out as `?t=` |
 | Content preview | `X-Preview-Token` issued by `POST /admin/content/preview-token` |
 
 ### Common error codes
@@ -79,10 +79,13 @@ Unauthenticated website endpoints: availability, quotes, holds and checkout
 | POST | `/api/v1/public/holds` | public (optional sign-in) | Hold rooms for checkout (returns a hold token; expires automatically) |
 | GET | `/api/v1/public/holds/:id` | public | Hold status (requires X-Hold-Token) |
 | DELETE | `/api/v1/public/holds/:id` | public | Release a hold (requires X-Hold-Token) |
+| POST | `/api/v1/public/phone-verifications` | public | Send a one-time code to a mobile number on WhatsApp (required for pay-at-hotel bookings) |
+| POST | `/api/v1/public/phone-verifications/:id/confirm` | public | Check a one-time code; returns a phone token for checkout and whether pay-at-hotel is available |
 | POST | `/api/v1/public/bookings` | public (optional sign-in) | Confirm a reservation from a hold (Idempotency-Key required) — **Idempotency-Key required** |
 | POST | `/api/v1/public/bookings/lookup` | public | Find a booking by reference and email or phone |
 | GET | `/api/v1/public/bookings/:ref` | public (optional sign-in) | Guest view of a booking (owner or X-Booking-Token) |
 | POST | `/api/v1/public/bookings/:ref/upi-payment` | public (optional sign-in) | Submit a UPI transaction reference for staff verification |
+| POST | `/api/v1/public/bookings/:ref/reconfirm` | public (optional sign-in) | Guest confirms they are still coming (pay-at-hotel bookings made well ahead) |
 | POST | `/api/v1/public/bookings/:ref/cancellation` | public (optional sign-in) | Cancel (or request cancellation of) a booking under the hotel policy |
 
 ## FAQ assistant
@@ -134,6 +137,7 @@ Deterministic FAQ chatbot for the guest website (no LLM). Questions fall through
 | PATCH | `/api/v1/admin/bookings/:id/rooms/:lineId/occupancy` | `bookings:update` | Change adults/children of a room line |
 | PATCH | `/api/v1/admin/bookings/:id/pricing` | `bookings:update` | Override nightly rates, set a manual discount or OTA commission |
 | POST | `/api/v1/admin/bookings/:id/status` | `bookings:status` | Confirm, check in, check out or mark no-show |
+| POST | `/api/v1/admin/bookings/:id/hold-for-arrival` | `bookings:status` | Keep (or stop keeping) an unpaid website booking for a late arrival: no automatic release |
 | POST | `/api/v1/admin/bookings/:id/cancel` | `bookings:cancel` | Cancel the booking (policy fee by default; override with fee or feePercent) |
 | POST | `/api/v1/admin/bookings/:id/cancellation-request/decision` | `bookings:cancel` | Approve or reject a guest cancellation request |
 | POST | `/api/v1/admin/bookings/:id/remarks` | `bookings:update` | Add an internal remark |
@@ -311,6 +315,7 @@ Inbound channel webhooks (raw body, verified by the connection’s adapter)
 | PUT | `/api/v1/admin/settings/finance` | `settings:manage` | Update finance settings |
 | PUT | `/api/v1/admin/settings/tax` | `settings:manage` | Update tax settings |
 | PUT | `/api/v1/admin/settings/notifications` | `settings:manage` | Update notifications settings |
+| PUT | `/api/v1/admin/settings/guarantee` | `settings:manage` | Update guarantee settings |
 | PUT | `/api/v1/admin/settings/channels` | `settings:manage` | Update channels settings |
 
 ## Audit
@@ -329,4 +334,4 @@ Inbound channel webhooks (raw body, verified by the connection’s adapter)
 | POST | `/api/v1/admin/notifications/inbox/read-all` | staff | Mark all staff in-app notifications as read |
 | POST | `/api/v1/admin/notifications/:id/retry` | `notifications:read` | Retry a failed or skipped notification |
 
-_176 endpoints._
+_181 endpoints._

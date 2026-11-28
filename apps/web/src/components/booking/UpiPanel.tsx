@@ -11,11 +11,12 @@ import { Button } from '../ui/Button';
 import { Field, Input } from '../ui/Field';
 
 /** UPI payment instructions: QR code + VPA, and a form to submit the UTR for staff verification. */
-export function UpiPanel({ booking }: { booking: GuestBookingView }) {
+export function UpiPanel({ booking, advance }: { booking: GuestBookingView; /** Advance still to pay, when one is required to confirm the booking. */ advance?: number }) {
   const qc = useQueryClient();
   const upi = booking.upi!;
-  const suggested = Math.max(0, booking.finance.balanceDue - booking.finance.pendingVerification);
-  const [rupees, setRupees] = useState(suggested ? String(toMajor(suggested)) : '');
+  const outstanding = Math.max(0, booking.finance.balanceDue - booking.finance.pendingVerification);
+  const prefill = advance && advance > 0 ? Math.min(advance, outstanding) : outstanding;
+  const [rupees, setRupees] = useState(prefill ? String(toMajor(prefill)) : '');
   const [utr, setUtr] = useState('');
   const [qr, setQr] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -62,7 +63,7 @@ export function UpiPanel({ booking }: { booking: GuestBookingView }) {
     setError(null);
     const reference = utr.replace(/\s+/g, '').toUpperCase();
     if (amount <= 0) return setError('Enter the amount you paid.');
-    if (amount > suggested) return setError(`The amount is more than the balance due (${formatMoney(suggested)}).`);
+    if (amount > outstanding) return setError(`The amount is more than the balance due (${formatMoney(outstanding)}).`);
     if (!/^[A-Z0-9]{6,40}$/.test(reference)) return setError('Enter the UPI transaction reference (UTR) — usually 12 digits.');
     setBusy(true);
     try {
@@ -86,7 +87,7 @@ export function UpiPanel({ booking }: { booking: GuestBookingView }) {
       <div className="flex items-center gap-3">
         <QrCode className="h-5 w-5 text-brass" strokeWidth={1.5} aria-hidden="true" />
         <h2 id="upi-title" className="text-2xl">
-          Pay by UPI
+          {advance ? 'Pay the advance by UPI' : 'Pay by UPI'}
         </h2>
       </div>
       <p className="mt-2 text-sm text-ink-soft">
@@ -114,7 +115,7 @@ export function UpiPanel({ booking }: { booking: GuestBookingView }) {
           </div>
           <form onSubmit={submit} className="space-y-4">
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Amount paid (₹)" required hint={`Balance due ${formatMoney(suggested)}`}>
+              <Field label="Amount paid (₹)" required hint={advance ? `Advance ${formatMoney(prefill)} · balance due ${formatMoney(outstanding)}` : `Balance due ${formatMoney(outstanding)}`}>
                 {(p) => <Input {...p} inputMode="decimal" value={rupees} onChange={(e) => setRupees(e.target.value.replace(/[^\d.]/g, ''))} placeholder="0" />}
               </Field>
               <Field label="UPI reference (UTR)" required hint="12-digit number in your UPI app">

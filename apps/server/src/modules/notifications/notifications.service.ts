@@ -1,9 +1,10 @@
 import { Types, type ClientSession } from 'mongoose';
-import type { NotificationChannel, NotificationEvent } from '@hms/shared';
+import { parseDateOnly, type NotificationChannel, type NotificationEvent } from '@hms/shared';
 import { env } from '@/config/env';
 import { logger } from '@/core/logger';
 import { enqueue, registerJobHandler } from '@/jobs/queue';
 import { publish } from '@/realtime/events';
+import { signPurposeToken } from '@/modules/auth/tokens';
 import type { BookingDoc } from '@/modules/bookings/booking.model';
 import { getSettings } from '@/modules/settings/settings.service';
 import { Notification } from './notification.model';
@@ -52,8 +53,18 @@ const GUEST_EVENTS: NotificationEvent[] = [
   'BOOKING_CANCELLED',
   'PAYMENT_RECEIVED',
   'CHECKIN_REMINDER',
+  'RECONFIRM_REQUEST',
+  'BOOKING_RELEASED',
 ];
-const STAFF_EVENTS: NotificationEvent[] = ['ADMIN_NEW_BOOKING', 'CANCELLATION_REQUESTED', 'PAYMENT_SUBMITTED', 'BOOKING_CANCELLED'];
+const STAFF_EVENTS: NotificationEvent[] = ['ADMIN_NEW_BOOKING', 'CANCELLATION_REQUESTED', 'PAYMENT_SUBMITTED', 'BOOKING_CANCELLED', 'BOOKING_RELEASED'];
+
+/** Link that opens the booking for the guest without signing in (valid until a week after check-out). */
+function manageUrl(booking: Pick<BookingDoc, '_id' | 'ref' | 'checkOut'>): string {
+  const validUntil = parseDateOnly(booking.checkOut).getTime() + 7 * 86_400_000;
+  const ttlSeconds = Math.max(86_400, Math.round((validUntil - Date.now()) / 1000));
+  const token = signPurposeToken({ typ: 'booking', sub: String(booking._id), ref: booking.ref }, ttlSeconds);
+  return `${env.WEB_URL}/booking/${booking.ref}?t=${encodeURIComponent(token)}`;
+}
 
 /**
  * Builds the guest (email + WhatsApp) and staff (in-app + email/WhatsApp to configured
@@ -61,17 +72,27 @@ const STAFF_EVENTS: NotificationEvent[] = ['ADMIN_NEW_BOOKING', 'CANCELLATION_RE
  */
 export async function notifyBookingEvent(
   session: ClientSession | undefined,
-  booking: Pick<BookingDoc, '_id' | 'ref' | 'guest' | 'checkIn' | 'checkOut' | 'nights' | 'rooms' | 'pricing' | 'finance' | 'status' | 'source' | 'channel' | 'cancellation'> & { version?: number },
+  booking: Pick<
+    BookingDoc,
+    '_id' | 'ref' | 'guest' | 'checkIn' | 'checkOut' | 'nights' | 'rooms' | 'pricing' | 'finance' | 'status' | 'source' | 'channel' | 'cancellation' | 'guarantee'
+  > & { version?: number },
   event: NotificationEvent,
   opts: { dedupeSuffix?: string; extra?: Record<string, string | number>; guest?: boolean; staff?: boolean } = {},
 ): Promise<string[]> {
   const settings = await getSettings();
   const suffix = opts.dedupeSuffix ?? String(booking.version ?? Date.now());
-  const msg = renderBookingMessage(event, booking, { hotelName: settings.hotel.name, webUrl: env.WEB_URL, extra: opts.extra });
+  const toGuest = opts.guest ?? GUEST_EVENTS.includes(event);
+  const msg = renderBookingMessage(event, booking, {
+    hotelName: settings.hotel.name,
+    webUrl: env.WEB_URL,
+    timezone: settings.hotel.timezone,
+    arrivalReleaseTime: settings.guarantee.arrivalReleaseTime,
+    manageUrl: toGuest && booking.source !== 'OTA' ? manageUrl(booking) : undefined,
+    extra: opts.extra,
+  });
   const items: OutboxItem[] = [];
   const base = { event, bookingId: booking._id, subject: msg.subject, body: msg.body, data: { ref: booking.ref, templateParams: msg.templateParams } };
 
-  const toGuest = opts.guest ?? GUEST_EVENTS.includes(event);
   // OTA guests are contacted by the OTA; their contact details are often masked relay addresses.
   if (toGuest && booking.source !== 'OTA') {
     if (booking.guest.email) {

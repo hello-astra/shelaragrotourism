@@ -6,7 +6,9 @@ import {
   FINANCE_PERIOD_BASES,
   GUEST_PAYMENT_METHODS,
   PAYMENT_METHODS,
+  type SettingsDTO,
 } from '@hms/shared';
+import { badRequest } from '@/core/errors';
 import { defineModule, route } from '@/core/http';
 import { getSettings, updateSettingsSection } from './settings.service';
 
@@ -93,6 +95,21 @@ const sectionSchemas = {
       reminderHour: z.number().int().min(0).max(23),
     })
     .partial(),
+  guarantee: z
+    .object({
+      advancePercent: z.number().min(0).max(100),
+      minAdvance: z.number().int().min(0).max(10_000_000),
+      advanceDueHours: z.number().int().min(1).max(72),
+      payAtHotelOtp: z.boolean(),
+      reconfirmHours: z.number().int().min(0).max(336),
+      reconfirmDeadlineHours: z.number().int().min(0).max(336),
+      arrivalReleaseTime: z.union([time, z.literal('')]),
+      payAtHotelMaxActive: z.number().int().min(0).max(20),
+      payAtHotelMaxRooms: z.number().int().min(1).max(20),
+      payAtHotelMaxNights: z.number().int().min(1).max(90),
+      noShowLimit: z.number().int().min(0).max(10),
+    })
+    .partial(),
   channels: z
     .object({
       defaultRateAdjustmentPercent: z.number().min(-50).max(100),
@@ -102,6 +119,15 @@ const sectionSchemas = {
 };
 
 type Section = keyof typeof sectionSchemas;
+
+/** Rules that span several fields of a section, checked against the merged (stored + patch) values. */
+async function assertSectionConsistent(section: Section, patch: Record<string, unknown>): Promise<void> {
+  if (section !== 'guarantee') return;
+  const next = { ...(await getSettings()).guarantee, ...patch } as SettingsDTO['guarantee'];
+  if (next.reconfirmHours > 0 && next.reconfirmDeadlineHours >= next.reconfirmHours) {
+    throw badRequest('VALIDATION_ERROR', 'The release deadline must be fewer hours before check-in than the reconfirmation request');
+  }
+}
 
 export const settingsRoutes = defineModule({
   prefix: 'admin/settings',
@@ -121,7 +147,10 @@ export const settingsRoutes = defineModule({
         summary: `Update ${section} settings`,
         permission: 'settings:manage',
         body: sectionSchemas[section] as z.ZodType<Record<string, unknown>>,
-        handler: ({ body, user }) => updateSettingsSection(section, body as never, user),
+        handler: async ({ body, user }) => {
+          await assertSectionConsistent(section, body as Record<string, unknown>);
+          return updateSettingsSection(section, body as never, user);
+        },
       }),
     ),
   ],

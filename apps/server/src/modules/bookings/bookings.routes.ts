@@ -12,6 +12,7 @@ import { bookingListQuery, BOOKING_EXPORT_COLUMNS, exportRows, listBookings } fr
 import { guestCancellationPreview, toStaffBooking } from './booking-utils';
 import { Booking } from './booking.model';
 import * as engine from './booking.service';
+import { guaranteeState, guestNoShowCount } from './guarantee';
 
 export const guestSchema = z.object({
   name: z.string().trim().min(2).max(120),
@@ -49,11 +50,12 @@ const lineParams = z.object({ id: objectId, lineId: objectId });
 async function bookingDetail(id: string) {
   const booking = await Booking.findById(id).lean();
   if (!booking) throw notFound('Booking');
-  const [payments, audit, settings, today] = await Promise.all([
+  const [payments, audit, settings, today, noShows] = await Promise.all([
     bookingPayments(id),
     AuditLog.find({ entityType: 'Booking', entityId: id }).sort({ at: -1 }).limit(200).lean(),
     getSettings(),
     hotelToday(),
+    booking.source === 'OTA' ? Promise.resolve(0) : guestNoShowCount({ phoneKey: booking.phoneKey || undefined, email: booking.guest.email }),
   ]);
   return {
     booking: toStaffBooking(booking),
@@ -61,6 +63,9 @@ async function bookingDetail(id: string) {
     audit,
     cancellationPreview: guestCancellationPreview(booking, today, settings),
     policyFee: (await import('./booking-utils')).cancellationPolicyFee(booking, today, settings),
+    guaranteeState: guaranteeState(booking, settings),
+    // No-shows by the same phone or email, this booking included.
+    guestHistory: { noShows },
   };
 }
 
@@ -281,6 +286,15 @@ export const bookingRoutes = defineModule({
       params: idParams,
       body: z.object({ action: z.enum(['confirm', 'check-in', 'check-out', 'no-show']), noShowFee: money.nullable().optional(), ...version }),
       handler: ({ params, body, user }) => engine.transitionStatus(params.id, body.action, user, body),
+    }),
+    route({
+      method: 'post',
+      path: '/:id/hold-for-arrival',
+      summary: 'Keep (or stop keeping) an unpaid website booking for a late arrival: no automatic release',
+      permission: 'bookings:status',
+      params: idParams,
+      body: z.object({ hold: z.boolean(), ...version }),
+      handler: ({ params, body, user }) => engine.setHoldForArrival(params.id, body, user),
     }),
     route({
       method: 'post',

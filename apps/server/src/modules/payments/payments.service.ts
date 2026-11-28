@@ -16,6 +16,7 @@ import { runInTransaction } from '@/db/mongo';
 import { writeAudit } from '@/modules/audit/audit.service';
 import { financeFromLedger } from '@/modules/bookings/booking-finance';
 import { Booking, type BookingDoc } from '@/modules/bookings/booking.model';
+import { extendAdvanceDeadline, secureByPayment } from '@/modules/bookings/guarantee';
 import { dispatchSoon, notifyBookingEvent } from '@/modules/notifications/notifications.service';
 import { getSettings } from '@/modules/settings/settings.service';
 import { publish } from '@/realtime/events';
@@ -152,18 +153,23 @@ export async function recordPayment(
         meta: { paymentId: String(payment._id), stage: payment.stage, paidOn: payment.paidOn },
         session,
       });
+      let confirmed = false;
       if (type === 'PAYMENT') {
         notificationIds = await notifyBookingEvent(session, { ...booking, finance }, 'PAYMENT_RECEIVED', {
           dedupeSuffix: String(payment._id),
           extra: { amount: formatMoney(payment.amount), method: payment.method },
         });
+        const secured = await secureByPayment(session, booking, finance, actor);
+        confirmed = secured.confirmed;
+        notificationIds = notificationIds.concat(secured.notificationIds);
       }
-      return { payment, finance, ref: booking.ref };
+      return { payment, finance, ref: booking.ref, confirmed };
     },
     { label: 'record-payment' },
   ).catch(mapPaymentErrors);
   await dispatchSoon(notificationIds);
   publish({ type: 'payment.changed', bookingId, paymentId: String(result.payment._id), ref: result.ref, action: 'recorded' });
+  if (result.confirmed) publish({ type: 'booking.status', bookingId, ref: result.ref, status: 'CONFIRMED' });
   return { payment: result.payment, finance: result.finance };
 }
 
@@ -222,7 +228,9 @@ const TRANSITIONS: Record<StatusAction, { from: PaymentStatus[]; to: PaymentStat
 export async function changePaymentStatus(paymentId: string, action: StatusAction, actor: Actor, reason?: string): Promise<PaymentDoc> {
   if ((action === 'void' || action === 'reject') && !reason?.trim()) throw badRequest('REASON_REQUIRED', 'A reason is required');
   const { from, to } = TRANSITIONS[action];
+  const settings = await getSettings();
   let notificationIds: string[] = [];
+  let confirmed = false;
   const updated = await runInTransaction(
     async (session) => {
       const by = { userId: actor.userId, name: actor.name };
@@ -253,18 +261,24 @@ export async function changePaymentStatus(paymentId: string, action: StatusActio
         meta: { paymentId },
         session,
       });
+      confirmed = false;
       if (action === 'verify' && payment.type === 'PAYMENT') {
         notificationIds = await notifyBookingEvent(session, { ...booking, finance }, 'PAYMENT_RECEIVED', {
           dedupeSuffix: `${paymentId}:verified`,
           extra: { amount: formatMoney(payment.amount), method: payment.method },
         });
+        const secured = await secureByPayment(session, booking, finance, actor);
+        confirmed = secured.confirmed;
+        notificationIds = notificationIds.concat(secured.notificationIds);
       }
+      if (action === 'reject' && payment.type === 'PAYMENT') await extendAdvanceDeadline(session, booking._id, settings);
       return payment;
     },
     { label: `payment-${action}` },
   );
   await dispatchSoon(notificationIds);
   publish({ type: 'payment.changed', bookingId: String(updated.bookingId), paymentId, ref: updated.bookingRef, action });
+  if (confirmed) publish({ type: 'booking.status', bookingId: String(updated.bookingId), ref: updated.bookingRef, status: 'CONFIRMED' });
   return updated;
 }
 

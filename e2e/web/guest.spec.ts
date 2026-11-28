@@ -9,7 +9,7 @@ async function bookViaApi(request: APIRequestContext, offset: number) {
   const phone = `+91 9${Date.now().toString().slice(-9)}`;
   const res = await request.post(`${E2E.api}/public/bookings`, {
     headers: { 'Idempotency-Key': `e2e-guest-${Date.now()}` },
-    data: { ...stay, holdId: hold._id, holdToken: hold.holdToken, guest: { name: `E2E Lookup ${tag()}`, phone }, paymentMethod: 'CASH' },
+    data: { ...stay, holdId: hold._id, holdToken: hold.holdToken, guest: { name: `E2E Lookup ${tag()}`, phone }, paymentMethod: 'UPI' },
   });
   expect(res.ok(), await res.text()).toBeTruthy();
   return { ref: (await res.json()).booking.ref as string, phone };
@@ -48,7 +48,7 @@ test.describe('website: guest self-service', () => {
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
     await dialog.getByRole('textbox').first().fill('E2E: plans changed');
-    await dialog.getByRole('button', { name: 'Send request' }).click();
+    await dialog.getByRole('button', { name: /send request|cancel booking/i }).click();
     await expect(page.getByText(/cancellation (request|requested)|request received|being reviewed|cancelled/i).first()).toBeVisible();
   });
 

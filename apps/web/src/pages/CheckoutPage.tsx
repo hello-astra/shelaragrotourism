@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import type { QuoteDTO } from '@hms/shared';
+import { diffDays, formatMoney, type QuoteDTO } from '@hms/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Banknote, ShieldCheck, Smartphone, Tag, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
@@ -8,6 +8,7 @@ import { Link, useNavigate } from 'react-router';
 import { toast } from 'sonner';
 import { z } from 'zod';
 import { HoldCountdown } from '@/components/booking/BookingBits';
+import { PhoneVerify, phoneDigits } from '@/components/booking/PhoneVerify';
 import { PriceBreakdown, quoteBreakdown } from '@/components/booking/PriceBreakdown';
 import { Button, ButtonLink } from '@/components/ui/Button';
 import { Field, Input, Textarea } from '@/components/ui/Field';
@@ -19,7 +20,14 @@ import { cn, guestsLabel, longDate, plural, searchToParams, sized } from '@/lib/
 import { useSite } from '@/lib/queries';
 import { usePageMeta } from '@/lib/seo';
 import { saveBookingToken } from '@/lib/session-storage';
-import type { BookingWithToken } from '@/lib/types';
+import type { BookingWithToken, PhoneVerificationResult, PublicBookingSettings } from '@/lib/types';
+
+/** Mirrors the server: max(percent of total, minimum) in whole rupees, capped at the total. */
+function advanceFor(total: number, g: PublicBookingSettings['guarantee']): number {
+  if (!g.advanceEnabled || total <= 0) return 0;
+  const byPercent = Math.ceil(Math.round((total * g.advancePercent) / 100) / 100) * 100;
+  return Math.min(total, Math.max(byPercent, g.minAdvance));
+}
 
 const schema = z.object({
   name: z.string().trim().min(2, 'Enter the lead guest’s full name').max(120),
@@ -52,15 +60,31 @@ export default function CheckoutPage() {
   const [couponMessage, setCouponMessage] = useState<{ tone: 'success' | 'danger'; text: string } | null>(null);
   const [couponBusy, setCouponBusy] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [phoneCheck, setPhoneCheck] = useState<(PhoneVerificationResult & { phone: string }) | null>(null);
   usePageMeta({ title: 'Complete your booking' });
 
+  const g = booking.guarantee;
   const methods = booking.guestPaymentMethods.filter((m) => m !== 'UPI' || booking.upiEnabled);
+  const nights = search ? diffDays(search.checkIn, search.checkOut) : 0;
+  // Pay at hotel is limited by stay size; larger stays need the online advance.
+  const cashBlocked =
+    selection.length > g.payAtHotelMaxRooms
+      ? `Pay at the hotel is available for up to ${plural(g.payAtHotelMaxRooms, 'room')}.`
+      : nights > g.payAtHotelMaxNights
+        ? `Pay at the hotel is available for stays of up to ${plural(g.payAtHotelMaxNights, 'night')}.`
+        : null;
+  // The UPI advance is the default whenever it is offered; pay at hotel is the opt-in.
+  const defaultMethod = methods.includes('UPI') && (g.advanceEnabled || cashBlocked) ? 'UPI' : (methods[0] ?? 'CASH');
   const form = useForm<FormValues>({
     resolver: zodResolver(schema),
-    defaultValues: { name: '', email: '', phone: '', address: '', city: '', country: 'India', specialRequests: '', paymentMethod: methods[0] ?? 'CASH', terms: false },
+    defaultValues: { name: '', email: '', phone: '', address: '', city: '', country: 'India', specialRequests: '', paymentMethod: defaultMethod, terms: false },
   });
   const { register, handleSubmit, formState, setValue, watch, getValues } = form;
   const paymentMethod = watch('paymentMethod');
+  const phone = watch('phone');
+  const email = watch('email');
+  const phoneVerified = !!phoneCheck && phoneDigits(phoneCheck.phone) === phoneDigits(phone);
+  const needsOtp = paymentMethod === 'CASH' && g.payAtHotelOtp;
 
   useEffect(() => {
     if (!user) return;
@@ -117,6 +141,14 @@ export default function CheckoutPage() {
 
   const onSubmit = async (values: FormValues) => {
     setSubmitError(null);
+    if (values.paymentMethod === 'CASH' && g.payAtHotelOtp && !phoneVerified) {
+      setSubmitError('Verify your mobile number (in the payment section) to pay at the hotel.');
+      return;
+    }
+    if (values.paymentMethod === 'CASH' && phoneVerified && phoneCheck && !phoneCheck.payAtHotel.allowed) {
+      setSubmitError(phoneCheck.payAtHotel.message ?? 'Pay at the hotel is not available for this booking. Please choose UPI.');
+      return;
+    }
     const body = {
       holdId: hold.id,
       holdToken: hold.token,
@@ -134,6 +166,7 @@ export default function CheckoutPage() {
       specialRequests: values.specialRequests || undefined,
       couponCode: appliedCoupon,
       paymentMethod: values.paymentMethod,
+      phoneToken: values.paymentMethod === 'CASH' && phoneVerified ? phoneCheck?.phoneToken : undefined,
     };
     for (let attempt = 1; attempt <= 3; attempt++) {
       const key = checkout.ensureIdempotencyKey();
@@ -159,6 +192,16 @@ export default function CheckoutPage() {
           setExpired(true);
           return;
         }
+        if (isApiError(err, 'PHONE_NOT_VERIFIED')) {
+          // The verification expired (30 minutes) or the number changed: ask for a fresh code.
+          setPhoneCheck(null);
+          setSubmitError('Please verify your mobile number again, then confirm.');
+          return;
+        }
+        if (isApiError(err, 'PAY_AT_HOTEL_NOT_ALLOWED')) {
+          setSubmitError(err.message);
+          return;
+        }
         if (isApiError(err) && err.code.startsWith('COUPON_')) {
           setAppliedCoupon(null);
           setCouponMessage({ tone: 'danger', text: err.message });
@@ -174,6 +217,7 @@ export default function CheckoutPage() {
   };
 
   const shown = quote ?? hold.quote;
+  const advance = advanceFor(shown.grandTotal, g);
   const firstImage = selection[0]?.image;
 
   return (
@@ -236,27 +280,54 @@ export default function CheckoutPage() {
               <h2 id="pay-title" className="text-3xl">
                 How would you like to pay?
               </h2>
-              <p className="mt-2 text-sm text-ink-soft">No payment is taken online. Your booking is confirmed straight away.</p>
+              <p className="mt-2 text-sm text-ink-soft">No card details needed. Choose how you would like to secure your room.</p>
               <div className="mt-6 grid gap-4 sm:grid-cols-2" role="radiogroup" aria-labelledby="pay-title">
                 {methods.map((m) => {
                   const active = paymentMethod === m;
                   const Icon = m === 'UPI' ? Smartphone : Banknote;
+                  const disabled = m === 'CASH' && !!cashBlocked && methods.includes('UPI');
+                  const description =
+                    m === 'UPI'
+                      ? advance > 0
+                        ? `Pay ${formatMoney(advance)} now by UPI to confirm your room (within ${plural(g.advanceDueHours, 'hour')}); the rest at the hotel.`
+                        : 'After booking, scan our UPI QR code and share the transaction reference.'
+                      : (cashBlocked ?? `Nothing to pay now. ${g.payAtHotelOtp ? 'We verify your mobile number, and you' : 'You'} reconfirm shortly before arrival.`);
                   return (
-                    <label key={m} className={cn('flex cursor-pointer gap-4 border p-5 transition-colors', active ? 'border-forest bg-forest/5' : 'border-sand bg-white/60 hover:border-ink/40')}>
-                      <input type="radio" value={m} {...register('paymentMethod')} className="mt-1 accent-[var(--color-forest)]" />
+                    <label
+                      key={m}
+                      className={cn(
+                        'flex gap-4 border p-5 transition-colors',
+                        disabled ? 'cursor-not-allowed border-sand bg-white/40 opacity-60' : 'cursor-pointer',
+                        !disabled && (active ? 'border-forest bg-forest/5' : 'border-sand bg-white/60 hover:border-ink/40'),
+                      )}
+                    >
+                      <input type="radio" value={m} disabled={disabled} {...register('paymentMethod')} className="mt-1 accent-[var(--color-forest)]" />
                       <span>
                         <span className="flex items-center gap-2 font-medium">
                           <Icon className="h-4 w-4 text-brass" aria-hidden="true" />
                           {m === 'UPI' ? 'Pay by UPI' : 'Pay at the hotel'}
                         </span>
-                        <span className="mt-1 block text-sm text-ink-muted">
-                          {m === 'UPI' ? 'After booking, scan our UPI QR code and share the transaction reference.' : 'Settle in cash at check-in or check-out.'}
-                        </span>
+                        <span className="mt-1 block text-sm text-ink-muted">{description}</span>
                       </span>
                     </label>
                   );
                 })}
               </div>
+              {needsOtp && (
+                <div className="mt-6">
+                  <PhoneVerify phone={phone} email={email} verified={phoneVerified} onVerified={(res, p) => setPhoneCheck({ ...res, phone: p })} />
+                </div>
+              )}
+              {paymentMethod === 'CASH' && phoneVerified && phoneCheck && !phoneCheck.payAtHotel.allowed && (
+                <Notice tone="warning" className="mt-4">
+                  <span role="alert">{phoneCheck.payAtHotel.message}</span>
+                  {methods.includes('UPI') && (
+                    <button type="button" className="ml-2 underline underline-offset-4" onClick={() => setValue('paymentMethod', 'UPI')}>
+                      Pay by UPI instead
+                    </button>
+                  )}
+                </Notice>
+              )}
             </section>
 
             <section aria-labelledby="policy-title" className="border-t border-sand pt-8">
@@ -264,9 +335,19 @@ export default function CheckoutPage() {
                 Cancellation policy
               </h2>
               <p className="mt-3 text-sm leading-relaxed text-ink-soft">{booking.cancellationPolicy}</p>
+              {booking.guaranteePolicy.length > 0 && (
+                <>
+                  <h3 className="mt-6 text-lg">How we hold your room</h3>
+                  <ul className="mt-2 list-disc space-y-1.5 pl-5 text-sm leading-relaxed text-ink-soft">
+                    {booking.guaranteePolicy.map((line) => (
+                      <li key={line}>{line}</li>
+                    ))}
+                  </ul>
+                </>
+              )}
               <label className="mt-6 flex cursor-pointer items-start gap-3 text-sm">
                 <input type="checkbox" {...register('terms')} className="mt-0.5 h-4 w-4 accent-[var(--color-forest)]" aria-invalid={!!formState.errors.terms} />
-                <span>I have read the cancellation policy and agree to the booking terms. Government photo ID is required for every adult at check-in.</span>
+                <span>I have read the cancellation policy and how rooms are held, and agree to the booking terms. Government photo ID is required for every adult at check-in.</span>
               </label>
               {formState.errors.terms && (
                 <p role="alert" className="mt-2 text-sm text-danger">

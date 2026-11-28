@@ -25,7 +25,7 @@ out.push('| Idempotency | `Idempotency-Key` header on marked endpoints: same key
 out.push('| Errors | `{ "error": { "code": "ROOM_NOT_AVAILABLE", "message": "…", "details": …, "requestId": "…" } }` |');
 out.push('| Pagination | `page` (1-based) and `pageSize` (≤ 200); list responses are `{ items, total, page, pageSize }` |');
 out.push('| Rate limits | Per IP and class (default 300/min; auth 20/15 min; public writes 30/min; exports 10/min; webhooks 600/min) — `RateLimit` headers are returned |');
-out.push('| Guest booking access | `X-Booking-Token` returned by checkout and booking lookup (2 h) |');
+out.push('| Guest booking access | `X-Booking-Token` returned by checkout and booking lookup (24 h). Links in guest messages carry a token valid until a week after check-out as `?t=` |');
 out.push('| Content preview | `X-Preview-Token` issued by `POST /admin/content/preview-token` |');
 out.push('');
 out.push('### Common error codes');

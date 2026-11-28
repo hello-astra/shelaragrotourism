@@ -67,6 +67,21 @@ export const DEFAULT_SETTINGS: SettingsDTO = {
     reminderDaysBefore: 1,
     reminderHour: 10,
   },
+  guarantee: {
+    // UPI bookings: 25% of the total, at least ₹500, paid within 3 hours.
+    advancePercent: 25,
+    minAdvance: 50000,
+    advanceDueHours: 3,
+    // Pay-at-hotel: verified mobile, reconfirm from 48 h before check-in, released 24 h before if not reconfirmed.
+    payAtHotelOtp: true,
+    reconfirmHours: 48,
+    reconfirmDeadlineHours: 24,
+    arrivalReleaseTime: '18:00',
+    payAtHotelMaxActive: 1,
+    payAtHotelMaxRooms: 2,
+    payAtHotelMaxNights: 3,
+    noShowLimit: 1,
+  },
   channels: {
     defaultRateAdjustmentPercent: 0,
     ariPushDebounceSeconds: 5,

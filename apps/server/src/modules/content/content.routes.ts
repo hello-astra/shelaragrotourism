@@ -9,6 +9,7 @@ import { defineModule, idParams, pagination, route } from '@/core/http';
 import { searchRegex, slugify } from '@/core/strings';
 import { writeAudit } from '@/modules/audit/audit.service';
 import { signPurposeToken, verifyPurposeToken } from '@/modules/auth/tokens';
+import { advanceEnabled, guaranteePolicyLines } from '@/modules/bookings/guarantee';
 import { notifyStaff } from '@/modules/notifications/notifications.service';
 import { Promotion } from '@/modules/pricing/pricing.models';
 import { RoomCategory } from '@/modules/rooms/rooms.models';
@@ -493,6 +494,16 @@ export const publicContentRoutes = defineModule({
             upiEnabled: Boolean(settings.payments.upiVpa),
             cancellationPolicy: settings.cancellation.policyText,
             allowGuestCancellation: settings.cancellation.allowGuestCancellation,
+            guarantee: {
+              advanceEnabled: advanceEnabled(settings),
+              advancePercent: settings.guarantee.advancePercent,
+              minAdvance: settings.guarantee.minAdvance,
+              advanceDueHours: settings.guarantee.advanceDueHours,
+              payAtHotelOtp: settings.guarantee.payAtHotelOtp,
+              payAtHotelMaxRooms: settings.guarantee.payAtHotelMaxRooms,
+              payAtHotelMaxNights: settings.guarantee.payAtHotelMaxNights,
+            },
+            guaranteePolicy: guaranteePolicyLines(settings),
             today: await hotelToday(),
           },
         };

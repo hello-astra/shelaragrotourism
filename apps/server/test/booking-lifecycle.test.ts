@@ -67,7 +67,7 @@ describe('website checkout', () => {
     const { categoryId } = await seedCategory({ rooms: 1 });
     const stay = { checkIn: day(33), checkOut: day(34), rooms: [{ categoryId, adults: 2, children: 0 }] };
     const hold = await api().post('/api/v1/public/holds').send(stay).expect(201);
-    const payload = { ...stay, holdId: hold.body._id, holdToken: hold.body.holdToken, guest, paymentMethod: 'CASH' };
+    const payload = { ...stay, holdId: hold.body._id, holdToken: hold.body.holdToken, guest, paymentMethod: 'UPI' };
     expect((await api().post('/api/v1/public/bookings').send(payload).expect(400)).body.error.code).toBe('IDEMPOTENCY_KEY_REQUIRED');
     const wrongToken = await api().post('/api/v1/public/bookings').set('Idempotency-Key', idem()).send({ ...payload, holdToken: 'x'.repeat(32) }).expect(404);
     expect(wrongToken.body.error.code).toBe('NOT_FOUND');
@@ -86,7 +86,7 @@ describe('website checkout', () => {
     const late = await api()
       .post('/api/v1/public/bookings')
       .set('Idempotency-Key', idem())
-      .send({ ...stay, holdId: hold.body._id, holdToken: hold.body.holdToken, guest, paymentMethod: 'CASH' })
+      .send({ ...stay, holdId: hold.body._id, holdToken: hold.body.holdToken, guest, paymentMethod: 'UPI' })
       .expect(409);
     expect(late.body.error.code).toBe('HOLD_EXPIRED');
 

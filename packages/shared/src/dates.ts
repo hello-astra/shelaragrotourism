@@ -92,6 +92,34 @@ export function dateInTimeZone(instant: Date, timeZone: string): DateOnly {
   return `${get('year')}-${get('month')}-${get('day')}`;
 }
 
+/** Milliseconds the zone is ahead of UTC at `instant`. */
+function zoneOffsetMs(instant: number, timeZone: string): number {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  }).formatToParts(new Date(instant));
+  const get = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? 0);
+  const asUtc = Date.UTC(get('year'), get('month') - 1, get('day'), get('hour'), get('minute'), get('second'));
+  return asUtc - Math.floor(instant / 1000) * 1000;
+}
+
+/** The instant of a wall-clock time ('HH:MM') on a calendar date in an IANA time zone. */
+export function zonedDateTime(date: DateOnly, time: string, timeZone: string): Date {
+  const [h, m] = time.split(':').map(Number);
+  const d = parseDateOnly(date);
+  const wall = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), h || 0, m || 0);
+  const first = wall - zoneOffsetMs(wall, timeZone);
+  // Second pass settles times next to a daylight-saving change.
+  const second = wall - zoneOffsetMs(first, timeZone);
+  return new Date(second);
+}
+
 /** Human format: '24 Dec 2026'. */
 export function formatDisplayDate(date: DateOnly | null | undefined, opts: { weekday?: boolean } = {}): string {
   if (!date) return '';

@@ -54,7 +54,7 @@ async function main() {
   const ref = booked.body.booking.ref;
   const bookingToken = booked.body.bookingToken;
   log(
-    'Booking confirmed (idempotent)',
+    'Booking placed (idempotent; pending until the UPI advance is verified)',
     `ref ${ref}, status ${booked.body.booking.status}, total ${formatMoney(booked.body.booking.pricing.grandTotal)}\nretry with the same Idempotency-Key → same ref ${replay.body.booking.ref}, Idempotent-Replayed: ${replay.headers.get('idempotent-replayed')}`,
   );
 

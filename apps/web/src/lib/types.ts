@@ -13,7 +13,32 @@ export interface PublicBookingSettings {
   upiEnabled: boolean;
   cancellationPolicy: string;
   allowGuestCancellation: boolean;
+  /** No-show protection rules that shape checkout. */
+  guarantee: {
+    advanceEnabled: boolean;
+    advancePercent: number;
+    minAdvance: number;
+    advanceDueHours: number;
+    payAtHotelOtp: boolean;
+    payAtHotelMaxRooms: number;
+    payAtHotelMaxNights: number;
+  };
+  /** The same rules in plain language. */
+  guaranteePolicy: string[];
   today: string;
+}
+
+export interface PhoneVerificationStart {
+  verificationId: string;
+  expiresAt: string;
+  resendAfterSeconds: number;
+  devCode?: string;
+}
+
+export interface PhoneVerificationResult {
+  phoneToken: string;
+  expiresAt: string;
+  payAtHotel: { allowed: boolean; reason?: string; message?: string };
 }
 
 export interface PublicSite {

@@ -17,13 +17,13 @@ A booking line can be *unallocated* (sold at category level, e.g. an OTA booking
 
 ```mermaid
 stateDiagram-v2
-  [*] --> PENDING: website (if confirmation required)
+  [*] --> PENDING: website (UPI advance due, pay-at-hotel booked well ahead, or confirmation required)
   [*] --> CONFIRMED: website (auto-confirm) / admin / OTA
-  PENDING --> CONFIRMED: staff confirms
-  PENDING --> CANCELLED: guest/staff cancels, or pending expiry
+  PENDING --> CONFIRMED: advance verified, guest reconfirms, or staff confirm
+  PENDING --> CANCELLED: guest/staff cancels, pending expiry, or released (advance unpaid / not reconfirmed)
   CONFIRMED --> CHECKED_IN: all rooms allocated, on/after check-in date
   CONFIRMED --> CANCELLED: cancellation (policy fee applied)
-  CONFIRMED --> NO_SHOW: on/after check-in date
+  CONFIRMED --> NO_SHOW: on/after check-in date (staff, or arrival-day release of unpaid pay-at-hotel bookings)
   CHECKED_IN --> CHECKED_OUT: departure (early departure releases remaining nights)
   CHECKED_OUT --> [*]
   CANCELLED --> [*]
@@ -32,7 +32,7 @@ stateDiagram-v2
 
 | Status | Holds inventory? | Revenue | Notes |
 |---|---|---|---|
-| PENDING | yes | not recognised until confirmed (configurable) | auto-cancelled after `pendingExpiryHours` (0 = never) |
+| PENDING | yes | not recognised until confirmed (configurable) | auto-cancelled after `pendingExpiryHours` (0 = never), or at its no-show-protection deadline (§4.10) |
 | CONFIRMED | yes | room charges | modifiable |
 | CHECKED_IN | yes | room charges | room allocation locked; dates can still be extended |
 | CHECKED_OUT | consumed nights only | room charges for nights stayed | early checkout re-prices to nights actually used |
@@ -119,3 +119,25 @@ Every modification writes an `auditLogs` entry (field-level diff) and a `BOOKING
 ## 4.9 Audit trail
 
 `auditLogs` entries are written inside the same transaction as the change: action (`booking.created`, `booking.dates_changed`, `booking.room_assigned`, `payment.recorded`, `payment.voided`, …), actor (staff user, guest, channel connection or system job), request id, and field-level `before/after` changes. The booking detail page shows the full timeline.
+
+## 4.10 No-show protection (website bookings)
+
+A guest who books "pay at hotel" and never arrives costs the hotel nothing to walk away from, while the room is blocked for genuine guests. Website bookings therefore carry a `guarantee` (`modules/bookings/guarantee.ts`), configured in **Admin → Settings → No-show protection** (`settings.guarantee`). Admin and OTA bookings are not affected.
+
+| Guest chooses | Rules |
+|---|---|
+| **UPI** (`ADVANCE`) | Advance = max(`advancePercent` % of the total, `minAdvance`), whole rupees, capped at the total. The booking is `PENDING` until verified payments reach the advance, then it is confirmed automatically (`securedBy: PAYMENT`). Unpaid after `advanceDueHours` → released (`CANCELLED`, fee 0, `released: ADVANCE_UNPAID`). A submitted UPI reference waiting for verification stops the clock; a rejected one restarts it. Needs the hotel UPI ID — without it, or with both amounts 0, UPI bookings follow the plain booking settings. |
+| **Pay at hotel** (`PAY_AT_HOTEL`) | The mobile number must be verified with a one-time WhatsApp code (`payAtHotelOtp`). Limited to `payAtHotelMaxRooms` rooms, `payAtHotelMaxNights` nights and `payAtHotelMaxActive` unpaid pay-at-hotel bookings per number. Booked more than `reconfirmHours` before check-in time → `PENDING`; the guest is sent a confirm/cancel link when the window opens and must reconfirm before `reconfirmDeadlineHours` before check-in, otherwise the booking is released (`released: NOT_RECONFIRMED`). Booked inside the window → confirmed at once. On arrival day, unpaid bookings not checked in by `arrivalReleaseTime` become `NO_SHOW` with no fee (`released: NOT_ARRIVED`). |
+
+* **Repeat offenders.** No-shows and bookings released for not reconfirming are counted per phone (`bookings.phoneKey`, the last 10 digits) and email, excluding OTA bookings. At `noShowLimit`, pay-at-hotel is refused (`422 PAY_AT_HOTEL_NOT_ALLOWED`, `details.reason: NO_SHOW_HISTORY`) and the guest must use the UPI advance. Staff see the count on the booking page.
+* **Never released automatically:** bookings with any money paid or awaiting verification, bookings staff confirmed, and bookings staff marked **Hold for late arrival** (`POST /admin/bookings/:id/hold-for-arrival`).
+* **Easy cancelling.** Confirmation, pending, reminder and reconfirmation messages carry a link with a booking token (`/booking/<ref>?t=…`, valid until a week after check-out) plus `&action=cancel` / `&action=confirm`. The link opens the booking page; the change itself needs a click there, because WhatsApp previews and email scanners open links automatically. Cancelling an unconfirmed booking with nothing paid is always immediate and free, whatever the cancellation mode.
+* **Policy text.** `guaranteePolicyLines(settings)` turns the live settings into plain sentences shown at checkout and on the booking page, so the rules guests read always match the rules the engine applies.
+* **Jobs.** The `maintenance:guarantees` job (every 5 minutes) sends reconfirmation requests, releases bookings past their deadline and applies the arrival-day release. Each release re-checks the booking inside its transaction, so a payment or a staff action that lands meanwhile wins.
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /public/phone-verifications` | Send a 6-digit code on WhatsApp (10 min validity, one resend per 30 s, 5 codes per number per hour). Outside production without WhatsApp configured, the response includes `devCode`. |
+| `POST /public/phone-verifications/:id/confirm` | Check the code (5 attempts) → `phoneToken` (30 min) and whether pay-at-hotel is available for this number. |
+| `POST /public/bookings` | `phoneToken` is required with `paymentMethod: CASH`. |
+| `POST /public/bookings/:ref/reconfirm` | Guest reconfirms (from the reconfirmation window onwards). |

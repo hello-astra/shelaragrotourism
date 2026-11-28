@@ -38,11 +38,13 @@ export function verifyAccessToken(token: string): AccessTokenClaims {
   }
 }
 
-/* Short-lived purpose tokens: website content preview, guest booking access. */
+/* Short-lived purpose tokens: website content preview, guest booking access, verified phone number. */
 
 type PurposeClaims =
   | { typ: 'preview'; sub: string }
-  | { typ: 'booking'; sub: string; ref: string };
+  | { typ: 'booking'; sub: string; ref: string }
+  /** `sub` is the phone key (last 10 digits) proven by a one-time code. */
+  | { typ: 'phone'; sub: string };
 
 export function signPurposeToken(claims: PurposeClaims, ttlSeconds: number): string {
   return jwt.sign(claims, env.JWT_ACCESS_SECRET, { issuer: ISSUER, audience: claims.typ, expiresIn: ttlSeconds, algorithm: 'HS256' });

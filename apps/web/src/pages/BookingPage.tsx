@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { toast } from 'sonner';
 import { CancelPanel } from '@/components/booking/CancelPanel';
+import { GuaranteePanel } from '@/components/booking/GuaranteePanel';
 import { PaymentBadge, StatusBadge } from '@/components/booking/BookingBits';
 import { PriceBreakdown, bookingBreakdown } from '@/components/booking/PriceBreakdown';
 import { UpiPanel } from '@/components/booking/UpiPanel';
@@ -15,6 +16,7 @@ import { useAuth } from '@/lib/auth-store';
 import { guestsLabel, longDate, plural, to12h } from '@/lib/format';
 import { useGuestBooking, useSite } from '@/lib/queries';
 import { usePageMeta } from '@/lib/seo';
+import { saveBookingToken } from '@/lib/session-storage';
 
 const PAYMENT_STATUS_LABEL: Record<string, string> = {
   PENDING_VERIFICATION: 'Awaiting verification',
@@ -25,17 +27,43 @@ const PAYMENT_STATUS_LABEL: Record<string, string> = {
 
 export default function BookingPage() {
   const { ref } = useParams();
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const reduce = useReducedMotion();
   const { data: site } = useSite();
   const user = useAuth((s) => s.user);
   const authStatus = useAuth((s) => s.status);
   const isNew = params.get('new') === '1';
+  // Links in our messages carry an access token (?t=) and what the guest came to do (?action=confirm|cancel).
+  // The token is stored before the booking is fetched, then removed from the address bar.
+  const [intent] = useState(() => {
+    const token = params.get('t');
+    if (token && ref) saveBookingToken(ref, token);
+    const action = params.get('action');
+    return action === 'confirm' || action === 'cancel' ? action : null;
+  });
   const query = useGuestBooking(authStatus === 'ready' ? ref : undefined);
   const [copied, setCopied] = useState(false);
   const [showUpi, setShowUpi] = useState(false);
+  const [cancelKey, setCancelKey] = useState(0);
   usePageMeta({ title: ref ? `Booking ${ref}` : 'Your booking' });
+
+  useEffect(() => {
+    if (!params.has('t') && !params.has('action')) return;
+    const next = new URLSearchParams(params);
+    next.delete('t');
+    next.delete('action');
+    setParams(next, { replace: true });
+  }, [params, setParams]);
+
+  // Followed a cancel link: open the cancellation dialog once the booking has loaded.
+  useEffect(() => {
+    if (intent === 'cancel' && query.data) setCancelKey((k) => (k === 0 ? 1 : k));
+  }, [intent, query.data]);
+
+  useEffect(() => {
+    if (intent === 'confirm' && query.data?.guaranteeState?.action === 'RECONFIRM') document.getElementById('reconfirm')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [intent, query.data]);
 
   useEffect(() => {
     if (query.error && isApiError(query.error) && query.error.status === 404) {
@@ -52,6 +80,16 @@ export default function BookingPage() {
   const active = ['PENDING', 'CONFIRMED', 'CHECKED_IN'].includes(b.status);
   const upiAvailable = !!b.upi && outstanding > 0 && active;
   const policies = site?.content.policies;
+  const gs = b.guaranteeState;
+  const advanceDue = gs?.action === 'PAY_ADVANCE' ? gs.advanceOutstanding : 0;
+  const heroText =
+    gs?.action === 'PAY_ADVANCE'
+      ? 'Your room is reserved. Pay the advance below to confirm it — we have sent the details to you as well.'
+      : gs?.action === 'WAIT_TO_RECONFIRM'
+        ? 'Your room is reserved. We will ask you to reconfirm closer to your arrival, and we have sent the details to you.'
+        : b.status === 'PENDING'
+          ? 'We have received your booking request and will confirm it shortly.'
+          : 'Your stay is confirmed. We have sent the details to you and look forward to welcoming you.';
 
   const copyRef = async () => {
     try {
@@ -82,11 +120,7 @@ export default function BookingPage() {
             <Check className="h-8 w-8" aria-hidden="true" />
           </motion.span>
           <h1 className="mt-6 text-4xl sm:text-5xl">Thank you, {firstName}.</h1>
-          <p className="mx-auto mt-4 max-w-xl text-ivory/80">
-            {b.status === 'PENDING'
-              ? 'We have received your booking request and will confirm it shortly.'
-              : 'Your stay is confirmed. We have sent the details to you and look forward to welcoming you.'}
-          </p>
+          <p className="mx-auto mt-4 max-w-xl text-ivory/80">{heroText}</p>
         </motion.section>
       )}
 
@@ -154,8 +188,10 @@ export default function BookingPage() {
             )}
           </section>
 
-          {upiAvailable && (b.preferredPaymentMethod === 'UPI' || showUpi) ? (
-            <UpiPanel booking={b} />
+          <GuaranteePanel booking={b} timeZone={site?.booking.timezone ?? 'Asia/Kolkata'} onCancel={() => setCancelKey((k) => k + 1)} />
+
+          {upiAvailable && (b.preferredPaymentMethod === 'UPI' || showUpi || advanceDue > 0) ? (
+            <UpiPanel booking={b} advance={advanceDue || undefined} />
           ) : upiAvailable ? (
             <section className="border border-sand p-6 sm:p-8">
               <h2 className="text-2xl">Payment</h2>
@@ -196,7 +232,7 @@ export default function BookingPage() {
             </section>
           )}
 
-          {b.source !== 'OTA' && <CancelPanel booking={b} />}
+          {b.source !== 'OTA' && <CancelPanel booking={b} openKey={cancelKey} />}
         </div>
 
         <aside aria-label="Price summary">

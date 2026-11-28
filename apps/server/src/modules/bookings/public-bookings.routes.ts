@@ -12,9 +12,11 @@ import { getCategory } from '@/modules/rooms/rooms.service';
 import { getSettings, hotelToday } from '@/modules/settings/settings.service';
 import { guestCancellationPreview, toGuestBooking } from './booking-utils';
 import { Booking, type BookingDoc } from './booking.model';
-import { createBooking, requestCancellation } from './booking.service';
+import { createBooking, reconfirmBooking, requestCancellation } from './booking.service';
 import { guestSchema } from './bookings.routes';
+import { guaranteePolicyLines, guaranteeState } from './guarantee';
 import { createHold, getHold, releaseHold } from './holds.service';
+import { confirmPhoneVerification, startPhoneVerification, verifiedPhoneAt } from './phone-verification';
 
 const roomRequest = z.object({
   categoryId: objectId,
@@ -22,7 +24,8 @@ const roomRequest = z.object({
   children: z.number().int().min(0).max(10).default(0),
 });
 
-const BOOKING_TOKEN_TTL = 2 * 3600;
+/** Booking access token returned after checkout / lookup (kept in the browser session). */
+const BOOKING_TOKEN_TTL = 24 * 3600;
 
 function guestActor(booking: Pick<BookingDoc, 'guest'>, actor: AuthenticatedActor | null, ip: string): Actor {
   return actor ? { ...actor, type: actor.isStaff ? 'USER' : 'GUEST' } : { type: 'GUEST', name: booking.guest.name, ip };
@@ -49,6 +52,8 @@ async function guestView(booking: BookingDoc) {
       .filter((p) => p.status !== 'REJECTED' && p.status !== 'VOIDED')
       .map((p) => ({ _id: p._id, type: p.type, method: p.method, amount: p.amount, reference: p.reference, paidAt: p.paidAt, status: p.status })),
     cancellationPreview: guestCancellationPreview(booking, today, settings),
+    guaranteeState: guaranteeState(booking, settings),
+    guaranteePolicy: booking.guarantee ? guaranteePolicyLines(settings) : [],
     upi: settings.payments.upiVpa ? { vpa: settings.payments.upiVpa, payeeName: settings.payments.upiPayeeName || settings.hotel.name } : null,
     cancellationPolicy: settings.cancellation.policyText,
   };
@@ -140,6 +145,24 @@ export const publicBookingRoutes = defineModule({
     }),
     route({
       method: 'post',
+      path: '/phone-verifications',
+      summary: 'Send a one-time code to a mobile number on WhatsApp (required for pay-at-hotel bookings)',
+      rateLimit: 'otp',
+      body: z.object({ phone: z.string().trim().regex(/^[+\d][\d\s-]{6,18}$/, 'Enter a valid phone number') }),
+      status: 201,
+      handler: ({ body, ip }) => startPhoneVerification(body.phone, ip),
+    }),
+    route({
+      method: 'post',
+      path: '/phone-verifications/:id/confirm',
+      summary: 'Check a one-time code; returns a phone token for checkout and whether pay-at-hotel is available',
+      rateLimit: 'otp',
+      params: z.object({ id: objectId }),
+      body: z.object({ code: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit code'), email: z.string().trim().email().max(200).optional().or(z.literal('')) }),
+      handler: ({ params, body }) => confirmPhoneVerification(params.id, body.code, body.email || null),
+    }),
+    route({
+      method: 'post',
       path: '/bookings',
       summary: 'Confirm a reservation from a hold (Idempotency-Key required)',
       auth: 'optional',
@@ -155,6 +178,8 @@ export const publicBookingRoutes = defineModule({
         specialRequests: z.string().trim().max(1000).optional(),
         couponCode: z.string().trim().max(30).nullable().optional(),
         paymentMethod: z.enum(GUEST_PAYMENT_METHODS),
+        /** From POST /phone-verifications/:id/confirm; required to pay at the hotel. */
+        phoneToken: z.string().max(1000).nullable().optional(),
       }),
       status: 201,
       handler: async ({ body, actor, req, ip }) => {
@@ -173,6 +198,7 @@ export const publicBookingRoutes = defineModule({
             couponCode: body.couponCode,
             hold: { id: body.holdId, token: body.holdToken },
             idempotencyKey: `web:${req.header('Idempotency-Key')}`,
+            guaranteeRequest: { method: body.paymentMethod, phoneVerifiedAt: verifiedPhoneAt(body.phoneToken, body.guest.phone) },
           },
           actor ?? { type: 'GUEST', name: body.guest.name, ip },
         );
@@ -224,6 +250,19 @@ export const publicBookingRoutes = defineModule({
         const booking = await accessibleBooking(params.ref, req, actor);
         await submitGuestUpiPayment(String(booking._id), body, guestActor(booking, actor, ip));
         return guestView((await Booking.findById(booking._id).lean())!);
+      },
+    }),
+    route({
+      method: 'post',
+      path: '/bookings/:ref/reconfirm',
+      summary: 'Guest confirms they are still coming (pay-at-hotel bookings made well ahead)',
+      auth: 'optional',
+      rateLimit: 'publicWrite',
+      params: z.object({ ref: z.string().max(30) }),
+      handler: async ({ params, req, actor, ip }) => {
+        const booking = await accessibleBooking(params.ref, req, actor);
+        const result = await reconfirmBooking(String(booking._id), guestActor(booking, actor, ip));
+        return guestView(result.booking);
       },
     }),
     route({
