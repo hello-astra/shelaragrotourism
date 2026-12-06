@@ -73,21 +73,6 @@ export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   BANK_TRANSFER: 'Bank transfer',
 };
 
-/**
- * How a website booking is secured against no-shows.
- * ADVANCE: the guest pays part of the total by UPI before the booking is confirmed.
- * PAY_AT_HOTEL: nothing is paid online; the guest verifies their mobile and reconfirms before arrival.
- */
-export const GUARANTEE_KINDS = ['ADVANCE', 'PAY_AT_HOTEL'] as const;
-export type GuaranteeKind = (typeof GUARANTEE_KINDS)[number];
-
-export const GUARANTEE_SECURED_BY = ['PAYMENT', 'GUEST', 'STAFF'] as const;
-export type GuaranteeSecuredBy = (typeof GUARANTEE_SECURED_BY)[number];
-
-/** Why the system released an unsecured booking automatically. */
-export const GUARANTEE_RELEASE_REASONS = ['ADVANCE_UNPAID', 'NOT_RECONFIRMED', 'NOT_ARRIVED'] as const;
-export type GuaranteeReleaseReason = (typeof GUARANTEE_RELEASE_REASONS)[number];
-
 export const COLLECTION_BUCKETS = ['BANK', 'CASH'] as const;
 export type CollectionBucket = (typeof COLLECTION_BUCKETS)[number];
 
@@ -201,8 +186,6 @@ export const NOTIFICATION_EVENTS = [
   'PAYMENT_RECEIVED',
   'PAYMENT_SUBMITTED',
   'CHECKIN_REMINDER',
-  'RECONFIRM_REQUEST',
-  'BOOKING_RELEASED',
   'ADMIN_NEW_BOOKING',
   'CHANNEL_SYNC_ERROR',
   'PASSWORD_RESET',

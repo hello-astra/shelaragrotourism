@@ -8,8 +8,6 @@ export interface OutgoingMessage {
   event: string;
   /** Ordered values for WhatsApp template body variables. */
   templateParams?: string[];
-  /** One-time code for a WhatsApp authentication template's copy-code button. */
-  copyCode?: string;
 }
 
 export type SendResult = { status: 'SENT' } | { status: 'SKIPPED'; reason: string };
@@ -71,13 +69,9 @@ export const whatsappProvider: NotificationProvider = {
         template: {
           name: `hms_${message.event.toLowerCase()}`,
           language: { code: env.WHATSAPP_TEMPLATE_LANGUAGE },
-          components: [
-            ...(message.templateParams?.length
-              ? [{ type: 'body', parameters: message.templateParams.map((text) => ({ type: 'text', text: text.slice(0, 1000) })) }]
-              : []),
-            // Authentication templates carry the code again in their copy-code button.
-            ...(message.copyCode ? [{ type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: message.copyCode }] }] : []),
-          ],
+          components: message.templateParams?.length
+            ? [{ type: 'body', parameters: message.templateParams.map((text) => ({ type: 'text', text: text.slice(0, 1000) })) }]
+            : [],
         },
       }),
       signal: AbortSignal.timeout(15_000),

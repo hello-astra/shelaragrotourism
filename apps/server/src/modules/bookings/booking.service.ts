@@ -16,7 +16,6 @@ import {
   type NotificationEvent,
   type PaymentMethod,
   type SettingsDTO,
-  zonedDateTime,
 } from '@hms/shared';
 import type { Actor } from '@/core/context';
 import { badRequest, conflict, isDuplicateKeyError, notFound, unprocessable } from '@/core/errors';
@@ -59,8 +58,8 @@ import { publish } from '@/realtime/events';
 import { computeFinance, financeFromLedger } from './booking-finance';
 import { cancellationPolicyFee, generateBookingRef, guestCancellationPreview, salesChannelOf, snapshot } from './booking-utils';
 import { Booking, type BookingDoc, type BookingRoomLine } from './booking.model';
-import { arrivalReleaseApplies, assertGuestMethodEnabled, assertPayAtHotelAllowed, phoneKeyOf, planGuarantee, to12h, type GuaranteePlan } from './guarantee';
 import { assertHoldUsable, assertWebsiteStayAllowed } from './holds.service';
+import { checkoutAmount, prepaymentFailed } from './prepayment';
 
 type BookingDocument = HydratedDocument<BookingDoc>;
 
@@ -111,8 +110,11 @@ export interface CreateBookingInput {
   silent?: boolean;
   /** Internal (seed/migration only, never exposed by the API): allow staff bookings older than 30 days. */
   allowPastDates?: boolean;
-  /** Website checkout: the guest's payment choice, which decides the no-show protection (see guarantee.ts). */
-  guaranteeRequest?: { method: GuestPaymentMethod; phoneVerifiedAt?: Date | null };
+  /**
+   * Website checkout: the UPI payment the guest made before booking (see prepayment.ts). `amount` is what
+   * they were shown and paid; it must equal the full total ("Pay by UPI") or the advance ("Pay at the hotel").
+   */
+  checkoutPayment?: { choice: GuestPaymentMethod; reference: string; amount: number };
 }
 
 export interface ModificationResult {
@@ -257,26 +259,15 @@ export async function createBooking(input: CreateBookingInput, actor: Actor): Pr
   }
   const totals = computeTotals(pricedLines, discountEntries, settings.tax);
 
-  let plan: GuaranteePlan | null = null;
-  if (input.guaranteeRequest) {
-    const { method, phoneVerifiedAt } = input.guaranteeRequest;
-    assertGuestMethodEnabled(method, settings);
-    if (method === 'CASH') {
-      if (settings.guarantee.payAtHotelOtp && !phoneVerifiedAt) throw badRequest('PHONE_NOT_VERIFIED', 'Verify your mobile number to pay at the hotel');
-      await assertPayAtHotelAllowed({ phoneKey: phoneKeyOf(input.guest.phone), email: input.guest.email, rooms: input.lines.length, nights: nights.length, settings });
-    }
-    plan = planGuarantee({
-      method,
-      total: totals.grandTotal,
-      checkIn: input.checkIn,
-      phoneVerifiedAt: phoneVerifiedAt ?? undefined,
-      defaultStatus: settings.booking.directBookingInitialStatus,
-      settings,
-    });
+  // Website bookings exist only together with their UPI payment, and stay pending until staff verify it.
+  let prepaymentRequired = 0;
+  if (input.checkoutPayment) {
+    if (!settings.payments.upiVpa) throw unprocessable('ONLINE_PAYMENT_UNAVAILABLE', 'Online booking is not available right now. Please call the hotel to book.');
+    prepaymentRequired = checkoutAmount(input.checkoutPayment.choice, totals.grandTotal, settings);
   }
-
+  const paidAmount = input.checkoutPayment?.amount;
   const status: BookingStatus =
-    plan?.status ?? input.status ?? (input.source === 'WEBSITE' ? settings.booking.directBookingInitialStatus : 'CONFIRMED');
+    prepaymentRequired > 0 ? 'PENDING' : (input.status ?? (input.source === 'WEBSITE' ? settings.booking.directBookingInitialStatus : 'CONFIRMED'));
   const categoryIds = [...new Set(input.lines.map((l) => l.categoryId))];
   await ensureInventoryDays(categoryIds, input.checkIn, input.checkOut);
 
@@ -302,6 +293,11 @@ export async function createBooking(input: CreateBookingInput, actor: Actor): Pr
           await transferInventory(session, hold.lines, nights, 'held', 'booked');
         } else {
           await consumeInventory(session, quantitiesOf(input.lines), nights, 'booked', { respectStopSell: input.source === 'WEBSITE' });
+        }
+
+        // The guest paid what checkout showed them; it must be exactly what this booking requires.
+        if (paidAmount != null && paidAmount !== prepaymentRequired) {
+          throw conflict('PAYMENT_AMOUNT_MISMATCH', `The amount to pay for this booking is ${formatMoney(prepaymentRequired)}, not ${formatMoney(paidAmount)}.`, { required: prepaymentRequired });
         }
 
         // 2. Coupon usage (atomic, limit-checked).
@@ -360,7 +356,6 @@ export async function createBooking(input: CreateBookingInput, actor: Actor): Pr
             country: input.guest.country ?? undefined,
           },
           guestKey,
-          phoneKey: phoneKeyOf(input.guest.phone) ?? '',
           checkIn: input.checkIn,
           checkOut: input.checkOut,
           nights: nights.length,
@@ -389,7 +384,7 @@ export async function createBooking(input: CreateBookingInput, actor: Actor): Pr
             : undefined,
           status,
           preferredPaymentMethod: input.preferredPaymentMethod ?? undefined,
-          guarantee: plan?.guarantee,
+          prepaymentRequired: prepaymentRequired || undefined,
           specialRequests: input.specialRequests ?? undefined,
           remarks: input.remark ? [{ _id: new Types.ObjectId(), text: input.remark, by: snapshot(actor), at: now }] : [],
           needsRoomAssignment: rooms.some((r) => !r.roomId),
@@ -402,9 +397,17 @@ export async function createBooking(input: CreateBookingInput, actor: Actor): Pr
         doc.finance = computeFinance(doc as BookingDoc, []);
         const [booking] = await Booking.create([doc], { session });
 
-        // 4. Optional first payment (staff advance at booking time).
+        // 4. Optional first payment (staff advance at booking time), or the guest's checkout UPI payment for staff to verify.
         if (input.initialPayment) {
           await insertPayment(session, booking, input.initialPayment, actor, { status: 'VERIFIED', settings });
+        } else if (input.checkoutPayment) {
+          await insertPayment(session, booking, { method: 'UPI', amount: prepaymentRequired, reference: input.checkoutPayment.reference }, actor, {
+            status: 'PENDING_VERIFICATION',
+            submittedByGuest: true,
+            settings,
+          });
+        }
+        if (input.initialPayment || input.checkoutPayment) {
           booking.finance = await financeFromLedger(session, booking);
           await Booking.updateOne({ _id: booking._id }, { $set: { finance: booking.finance } }, { session });
         }
@@ -437,6 +440,9 @@ export async function createBooking(input: CreateBookingInput, actor: Actor): Pr
     }
     if (isDuplicateKeyError(err, 'otaReservationId')) {
       throw conflict('DUPLICATE_OTA_RESERVATION', 'A booking for this OTA reservation already exists');
+    }
+    if (isDuplicateKeyError(err, 'referenceKey')) {
+      throw conflict('DUPLICATE_PAYMENT_REFERENCE', 'This UPI transaction reference has already been used. Check the reference in your UPI app.');
     }
     throw err;
   }
@@ -872,7 +878,6 @@ export async function updateGuest(
       if (g.city !== undefined) booking.guest.city = g.city ?? undefined;
       if (g.country !== undefined) booking.guest.country = g.country ?? undefined;
       booking.guestKey = normaliseGuestKey(booking.guest);
-      booking.phoneKey = phoneKeyOf(booking.guest.phone) ?? '';
     }
     if (input.specialRequests !== undefined) booking.specialRequests = input.specialRequests ?? undefined;
     if (input.preferredPaymentMethod !== undefined) booking.preferredPaymentMethod = input.preferredPaymentMethod ?? undefined;
@@ -969,11 +974,6 @@ export async function transitionStatus(
         if (from !== 'PENDING') throw unprocessable('INVALID_TRANSITION', 'Only pending bookings can be confirmed');
         booking.status = 'CONFIRMED';
         booking.confirmedAt = now;
-        // Staff vouch for the guest: no advance / reconfirmation deadline applies any more.
-        if (booking.guarantee && !booking.guarantee.securedAt) {
-          booking.set('guarantee.securedAt', now);
-          booking.set('guarantee.securedBy', 'STAFF');
-        }
         return { action: 'booking.confirmed', summary: 'Booking confirmed', notify: 'BOOKING_CONFIRMED', statusChanged: true };
       }
       case 'check-in': {
@@ -1093,8 +1093,7 @@ export async function requestCancellation(bookingId: string, reason: string, act
     const preview = guestCancellationPreview(booking, ctx.today, ctx.settings);
     if (!preview.allowed) throw unprocessable('CANCELLATION_NOT_ALLOWED', preview.reason ?? 'This booking cannot be cancelled online');
     const text = reason.trim() || 'Requested by guest';
-    // AUTO by settings, or always for an unconfirmed booking with nothing paid (see guestCancellationPreview).
-    if (preview.mode === 'AUTO') {
+    if (ctx.settings.cancellation.mode === 'AUTO') {
       patchCancellation(booking, { requestedAt: new Date(), requestReason: text, requestedBy: snapshot(actor), requestStatus: 'REQUESTED' });
       return cancelInside(booking, ctx, actor, { reason: `Guest cancellation: ${text}`, feePercent: preview.feePercent });
     }
@@ -1128,138 +1127,34 @@ export async function decideCancellationRequest(
   });
 }
 
-/* ═════════════════════════ No-show protection ═════════════════════════ */
-
-/** Guest confirms they are still coming (pay-at-hotel bookings made well ahead). Idempotent. */
-export async function reconfirmBooking(bookingId: string, actor: Actor): Promise<ModificationResult> {
-  const current = await Booking.findById(bookingId).lean();
-  if (!current) throw notFound('Booking');
-  if (current.status === 'CONFIRMED' && current.guarantee?.securedAt) return { booking: current, warnings: [] };
-  return modifyBooking(bookingId, actor, { label: 'reconfirm' }, async (booking, ctx) => {
-    const g = booking.guarantee;
-    if (booking.status !== 'PENDING' || g?.kind !== 'PAY_AT_HOTEL' || !g.deadline) {
-      throw unprocessable('NOTHING_TO_CONFIRM', 'This booking does not need to be confirmed.');
-    }
-    const now = new Date();
-    if (g.reconfirmFrom && now < g.reconfirmFrom) {
-      const opens = new Intl.DateTimeFormat('en-IN', { timeZone: ctx.settings.hotel.timezone, day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).format(g.reconfirmFrom);
-      throw unprocessable('RECONFIRM_NOT_OPEN', `You can confirm this booking from ${opens}. We will send you a reminder.`);
-    }
-    booking.status = 'CONFIRMED';
-    booking.confirmedAt = now;
-    booking.set('guarantee.securedAt', now);
-    booking.set('guarantee.securedBy', 'GUEST');
-    return { action: 'booking.reconfirmed', summary: 'Guest reconfirmed the booking', notify: 'BOOKING_CONFIRMED', statusChanged: true };
-  });
-}
-
-/** Staff keep an unpaid / unconfirmed booking for a late or vouched-for guest: it is never released automatically. */
-export async function setHoldForArrival(bookingId: string, input: { hold: boolean; expectedVersion?: number | null }, actor: Actor): Promise<ModificationResult> {
-  return modifyBooking(bookingId, actor, { expectedVersion: input.expectedVersion, label: 'hold-for-arrival' }, async (booking) => {
-    assertModifiable(booking.toObject(), ['PENDING', 'CONFIRMED']);
-    if (!booking.guarantee) throw unprocessable('NO_GUARANTEE', 'Only website bookings are released automatically');
-    booking.set('guarantee.holdForArrival', input.hold);
-    booking.set('guarantee.holdForArrivalBy', input.hold ? snapshot(actor) : undefined);
-    return input.hold
-      ? { action: 'booking.held_for_arrival', summary: 'Room held for the guest’s arrival: it will not be released automatically' }
-      : { action: 'booking.hold_for_arrival_removed', summary: 'Automatic release re-enabled' };
-  });
-}
-
-/** Thrown inside a release when the booking changed since it was selected (the guest paid, staff confirmed…). */
-class ReleaseSkipped extends Error {}
-
-const RELEASE_TEXT = {
-  ADVANCE_UNPAID: 'Released automatically: the advance was not paid in time',
-  NOT_RECONFIRMED: 'Released automatically: the guest did not reconfirm in time',
-} as const;
-
-/** Releases PENDING website bookings whose deadline passed with no advance paid / no reconfirmation. */
-export async function releaseUnsecuredBookings(actor: Actor): Promise<number> {
-  const due = await Booking.find(
-    {
-      status: 'PENDING',
-      'guarantee.kind': { $exists: true },
-      'guarantee.deadline': { $lt: new Date() },
-      'guarantee.securedAt': { $exists: false },
-      'guarantee.holdForArrival': { $ne: true },
-    },
-    { _id: 1 },
-  )
-    .limit(100)
-    .lean();
-  let count = 0;
-  for (const b of due) {
-    try {
-      await modifyBooking(String(b._id), actor, { label: 'guarantee-release' }, async (booking, ctx) => {
-        const g = booking.guarantee;
-        if (booking.status !== 'PENDING' || !g?.deadline || g.securedAt || g.holdForArrival || g.deadline > new Date()) throw new ReleaseSkipped();
-        // Money paid or awaiting verification: never release automatically; staff decide.
-        if (booking.finance.netPaid + booking.finance.pendingVerification > 0) throw new ReleaseSkipped();
-        const reason = g.kind === 'ADVANCE' ? 'ADVANCE_UNPAID' : 'NOT_RECONFIRMED';
-        booking.set('guarantee.released', reason);
-        const outcome = await cancelInside(booking, ctx, actor, { reason: RELEASE_TEXT[reason], fee: 0 });
-        return { ...outcome, action: 'booking.released', summary: RELEASE_TEXT[reason], notify: 'BOOKING_RELEASED' };
-      });
-      count++;
-    } catch (err) {
-      if (!(err instanceof ReleaseSkipped)) logger.warn({ err, bookingId: String(b._id) }, 'unsecured booking release skipped');
-    }
-  }
-  return count;
-}
-
-/** Arrival day: unpaid pay-at-hotel bookings not checked in by the release time become no-shows (no fee: nothing was paid). */
-export async function releaseNoArrivals(actor: Actor): Promise<number> {
-  const settings = await getSettings();
-  const time = settings.guarantee.arrivalReleaseTime;
-  if (!time) return 0;
-  const today = await hotelToday();
-  const candidates = await Booking.find(
-    {
-      'guarantee.kind': 'PAY_AT_HOTEL',
-      status: { $in: ['PENDING', 'CONFIRMED'] },
-      checkIn: { $lte: today },
-      'guarantee.holdForArrival': { $ne: true },
-      'finance.netPaid': { $lte: 0 },
-      'finance.pendingVerification': { $lte: 0 },
-    },
-    { _id: 1, checkIn: 1 },
-  )
-    .limit(100)
-    .lean();
-  let count = 0;
-  for (const c of candidates) {
-    if (zonedDateTime(c.checkIn, time, settings.hotel.timezone) > new Date()) continue;
-    try {
-      await modifyBooking(String(c._id), actor, { label: 'arrival-release' }, async (booking, ctx) => {
-        if (!arrivalReleaseApplies(booking)) throw new ReleaseSkipped();
-        await releaseAllInventory(booking, ctx.session);
-        booking.status = 'NO_SHOW';
-        booking.noShowAt = new Date();
-        booking.noShowFee = 0;
-        booking.set('guarantee.released', 'NOT_ARRIVED');
-        return {
-          action: 'booking.no_show',
-          summary: `Released automatically: not checked in by ${to12h(time)} on the arrival day (no fee — nothing was paid)`,
-          notify: 'BOOKING_RELEASED',
-          statusChanged: true,
-          inventory: { categoryIds: [...new Set(booking.rooms.map((l) => String(l.categoryId)))], from: booking.checkIn, to: booking.checkOut },
-        };
-      });
-      count++;
-    } catch (err) {
-      if (!(err instanceof ReleaseSkipped)) logger.warn({ err, bookingId: String(c._id) }, 'arrival-day release skipped');
-    }
-  }
-  return count;
-}
-
 /* ═════════════════════════ Maintenance ═════════════════════════ */
 
 /**
- * Auto-cancels PENDING bookings older than settings.booking.pendingExpiryHours (0 disables).
- * Bookings with a no-show-protection deadline follow that deadline instead.
+ * After staff reject a website booking's checkout UPI payment (the money did not arrive): the booking
+ * is cancelled free of charge and its rooms released. No-op if another payment still covers it.
+ */
+export async function cancelIfPrepaymentFailed(bookingId: string, actor: Actor): Promise<boolean> {
+  const current = await Booking.findById(bookingId, { status: 1, prepaymentRequired: 1, finance: 1 }).lean();
+  if (!current || !prepaymentFailed(current)) return false;
+  try {
+    await modifyBooking(bookingId, actor, { label: 'prepayment-failed' }, (booking, ctx) => {
+      if (!prepaymentFailed(booking)) throw new SkipChange();
+      return cancelInside(booking, ctx, actor, { reason: 'UPI payment not received', fee: 0 });
+    });
+    return true;
+  } catch (err) {
+    if (err instanceof SkipChange) return false;
+    throw err;
+  }
+}
+
+/** Thrown inside an automatic cancellation when the booking changed after it was selected (e.g. money arrived). */
+class SkipChange extends Error {}
+
+/**
+ * Auto-cancels PENDING bookings older than settings.booking.pendingExpiryHours (0 disables), which also
+ * releases pay-at-hotel bookings whose UPI advance was never paid. Bookings with any payment received
+ * or awaiting verification are left for staff.
  */
 export async function expirePendingBookings(actor: Actor): Promise<number> {
   const settings = await getSettings();
@@ -1267,7 +1162,7 @@ export async function expirePendingBookings(actor: Actor): Promise<number> {
   if (!hours) return 0;
   const cutoff = new Date(Date.now() - hours * 3600_000);
   const stale = await Booking.find(
-    { status: 'PENDING', createdAt: { $lt: cutoff }, 'guarantee.deadline': { $exists: false }, 'guarantee.holdForArrival': { $ne: true } },
+    { status: 'PENDING', createdAt: { $lt: cutoff }, 'finance.netPaid': { $lte: 0 }, 'finance.pendingVerification': { $lte: 0 } },
     { _id: 1 },
   )
     .limit(100)
@@ -1275,12 +1170,13 @@ export async function expirePendingBookings(actor: Actor): Promise<number> {
   let count = 0;
   for (const b of stale) {
     try {
-      await modifyBooking(String(b._id), actor, { label: 'pending-expiry' }, (booking, ctx) =>
-        cancelInside(booking, ctx, actor, { reason: `Not confirmed within ${hours} hours`, fee: 0 }),
-      );
+      await modifyBooking(String(b._id), actor, { label: 'pending-expiry' }, (booking, ctx) => {
+        if (booking.finance.netPaid > 0 || booking.finance.pendingVerification > 0) throw new SkipChange();
+        return cancelInside(booking, ctx, actor, { reason: `Not confirmed within ${hours} hours`, fee: 0 });
+      });
       count++;
     } catch (err) {
-      logger.warn({ err, bookingId: String(b._id) }, 'pending booking expiry skipped');
+      if (!(err instanceof SkipChange)) logger.warn({ err, bookingId: String(b._id) }, 'pending booking expiry skipped');
     }
   }
   return count;

@@ -18,7 +18,6 @@ const SECTIONS: { key: Section; label: string; description: string }[] = [
   { key: 'booking', label: 'Booking', description: 'Holds, confirmation, booking window, room assignment and weekend nights' },
   { key: 'cancellation', label: 'Cancellation', description: 'Fees by days before arrival, guest self-service and no-show fee' },
   { key: 'payments', label: 'Payments', description: 'Payment methods and the hotel UPI ID shown to guests' },
-  { key: 'guarantee', label: 'No-show protection', description: 'UPI advance, pay-at-hotel safeguards and automatic release of unconfirmed bookings' },
   { key: 'finance', label: 'Finance rules', description: 'How the register, monthly summary and reports count revenue and collections' },
   { key: 'tax', label: 'Tax', description: 'GST slabs added on top of room prices' },
   { key: 'notifications', label: 'Notifications', description: 'Staff recipients and check-in reminder timing' },
@@ -206,16 +205,24 @@ function CancellationSection({ value }: { value: SettingsDTO['cancellation'] }) 
 
 function PaymentsSection({ value }: { value: SettingsDTO['payments'] }) {
   const [f, setF] = useState(value);
-  useEffect(() => setF(value), [value]);
+  // Advance amounts are edited in rupees and stored in paise.
+  const toAdvanceInputs = (v: SettingsDTO['payments']) => ({ threshold: toRupeesInput(v.cashAdvanceThreshold), below: toRupeesInput(v.cashAdvanceBelow), above: toRupeesInput(v.cashAdvanceAbove) });
+  const [adv, setAdv] = useState(() => toAdvanceInputs(value));
+  useEffect(() => {
+    setF(value);
+    setAdv(toAdvanceInputs(value));
+  }, [value]);
   const { save, saving, error } = useSave('payments');
+  const onSave = () =>
+    save({ ...f, cashAdvanceThreshold: toPaise(adv.threshold || '0'), cashAdvanceBelow: toPaise(adv.below || '0'), cashAdvanceAbove: toPaise(adv.above || '0') });
   return (
-    <SectionCard title="Payments" description="No payment gateway: guests pay cash at the hotel or by UPI; staff verify UPI references" onSave={() => save(f)} saving={saving} error={error}>
+    <SectionCard title="Payments" description="No payment gateway: guests pay cash at the hotel or by UPI; staff verify UPI references" onSave={onSave} saving={saving} error={error}>
       <div className="space-y-4">
         <Field label="Methods staff can record">
           <ToggleChips options={PAYMENT_METHODS.map((m) => ({ value: m, label: methodLabel(m) }))} value={f.enabledMethods} onChange={(v) => setF({ ...f, enabledMethods: v })} />
         </Field>
         <Field label="Methods guests can choose">
-          <ToggleChips options={GUEST_PAYMENT_METHODS.map((m) => ({ value: m, label: m === 'CASH' ? 'Pay at hotel (cash)' : 'UPI' }))} value={f.guestMethods} onChange={(v) => setF({ ...f, guestMethods: v })} />
+          <ToggleChips options={GUEST_PAYMENT_METHODS.map((m) => ({ value: m, label: m === 'CASH' ? 'Pay at hotel (advance by UPI)' : 'Pay by UPI (full amount)' }))} value={f.guestMethods} onChange={(v) => setF({ ...f, guestMethods: v })} />
         </Field>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Hotel UPI ID (VPA)" hint="Shown with a QR code after booking, e.g. hotelname@okaxis">
@@ -226,102 +233,21 @@ function PaymentsSection({ value }: { value: SettingsDTO['payments'] }) {
           </Field>
         </div>
         <Checkbox label="Guests may submit a UPI transaction reference for verification" checked={f.allowGuestUpiReference} onChange={(e) => setF({ ...f, allowGuestUpiReference: e.target.checked })} />
-      </div>
-    </SectionCard>
-  );
-}
-
-function GuaranteeSection({ value }: { value: SettingsDTO['guarantee'] }) {
-  const [f, setF] = useState(value);
-  const [minAdvance, setMinAdvance] = useState(toRupeesInput(value.minAdvance));
-  useEffect(() => {
-    setF(value);
-    setMinAdvance(toRupeesInput(value.minAdvance));
-  }, [value]);
-  const { save, saving, error } = useSave('guarantee');
-  const num = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: Number(e.target.value) });
-  const releaseOn = f.arrivalReleaseTime !== '';
-  return (
-    <SectionCard
-      title="No-show protection"
-      description="Website bookings only. The UPI advance needs the hotel UPI ID set under Payments; without it, UPI bookings are not held for an advance."
-      onSave={() => save({ ...f, minAdvance: toPaise(minAdvance || '0') })}
-      saving={saving}
-      error={error}
-    >
-      <div className="space-y-6">
-        <div>
-          <p className="mb-2 text-sm font-medium text-slate-900">UPI advance</p>
-          <p className="mb-3 text-xs text-slate-500">
-            A UPI booking stays pending until the advance is verified, then it is confirmed automatically. Unpaid bookings are released when the time runs out. Set both amounts to 0 to turn the advance off.
+        <div className="border-t border-slate-100 pt-4">
+          <p className="text-sm font-medium text-slate-900">Advance for “pay at hotel” website bookings</p>
+          <p className="mb-3 mt-0.5 text-xs text-slate-500">
+            Website guests always pay by UPI before their room is booked: “Pay by UPI” pays the full total, “Pay at the hotel” pays this advance and the rest at the hotel. The booking
+            is confirmed once you verify the payment; rejecting it cancels the booking. Website booking needs the hotel UPI ID above.
           </p>
           <div className="grid gap-3 sm:grid-cols-3">
-            <Field label="Advance (% of total)" hint="0 = use the minimum only">
-              <Input type="number" min={0} max={100} value={f.advancePercent} onChange={num('advancePercent')} />
+            <Field label="Booking total up to" hint="Totals up to this amount pay the first advance">
+              <MoneyInput value={adv.threshold} onChange={(e) => setAdv({ ...adv, threshold: e.target.value })} />
             </Field>
-            <Field label="Minimum advance" hint="Never more than the booking total">
-              <MoneyInput value={minAdvance} onChange={(e) => setMinAdvance(e.target.value)} />
+            <Field label="Advance up to that total">
+              <MoneyInput value={adv.below} onChange={(e) => setAdv({ ...adv, below: e.target.value })} />
             </Field>
-            <Field label="Time to pay (hours)" hint="Then the booking is released">
-              <Input type="number" min={1} max={72} value={f.advanceDueHours} onChange={num('advanceDueHours')} />
-            </Field>
-          </div>
-        </div>
-
-        <div className="border-t border-slate-100 pt-5">
-          <p className="mb-2 text-sm font-medium text-slate-900">Pay at hotel</p>
-          <div className="space-y-3">
-            <Checkbox
-              label="Verify the guest’s mobile number with a one-time WhatsApp code"
-              checked={f.payAtHotelOtp}
-              onChange={(e) => setF({ ...f, payAtHotelOtp: e.target.checked })}
-            />
-            <div className="grid gap-3 sm:grid-cols-3">
-              <Field label="Max rooms per booking">
-                <Input type="number" min={1} max={20} value={f.payAtHotelMaxRooms} onChange={num('payAtHotelMaxRooms')} />
-              </Field>
-              <Field label="Max nights per booking">
-                <Input type="number" min={1} max={90} value={f.payAtHotelMaxNights} onChange={num('payAtHotelMaxNights')} />
-              </Field>
-              <Field label="Unpaid bookings per mobile" hint="0 = no limit">
-                <Input type="number" min={0} max={20} value={f.payAtHotelMaxActive} onChange={num('payAtHotelMaxActive')} />
-              </Field>
-            </div>
-          </div>
-        </div>
-
-        <div className="border-t border-slate-100 pt-5">
-          <p className="mb-2 text-sm font-medium text-slate-900">Reconfirmation</p>
-          <p className="mb-3 text-xs text-slate-500">
-            Pay-at-hotel bookings made earlier than this stay pending. The guest gets a WhatsApp/email link to confirm; unconfirmed bookings are released at the deadline. Bookings made inside the window are confirmed at once.
-          </p>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Ask to reconfirm (hours before check-in)" hint="0 = no reconfirmation">
-              <Input type="number" min={0} max={336} value={f.reconfirmHours} onChange={num('reconfirmHours')} />
-            </Field>
-            <Field label="Release if not reconfirmed (hours before check-in)" hint="Must be fewer hours than the request">
-              <Input type="number" min={0} max={336} value={f.reconfirmDeadlineHours} onChange={num('reconfirmDeadlineHours')} disabled={f.reconfirmHours === 0} />
-            </Field>
-          </div>
-        </div>
-
-        <div className="border-t border-slate-100 pt-5">
-          <p className="mb-2 text-sm font-medium text-slate-900">Arrival day and repeat no-shows</p>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="space-y-2">
-              <Checkbox
-                label="Release unpaid pay-at-hotel bookings not checked in on arrival day"
-                checked={releaseOn}
-                onChange={(e) => setF({ ...f, arrivalReleaseTime: e.target.checked ? '18:00' : '' })}
-              />
-              {releaseOn ? (
-                <Field label="Release at (hotel time)" hint="They become no-shows with no fee. Use “Hold for late arrival” on a booking to keep it.">
-                  <Input type="time" value={f.arrivalReleaseTime} onChange={(e) => setF({ ...f, arrivalReleaseTime: e.target.value })} />
-                </Field>
-              ) : null}
-            </div>
-            <Field label="No-shows before the advance is required" hint="Counted by mobile number or email, including bookings released for not reconfirming. 0 = off">
-              <Input type="number" min={0} max={10} value={f.noShowLimit} onChange={num('noShowLimit')} />
+            <Field label="Advance above that total">
+              <MoneyInput value={adv.above} onChange={(e) => setAdv({ ...adv, above: e.target.value })} />
             </Field>
           </div>
         </div>
@@ -526,7 +452,6 @@ export default function Settings() {
               {current.key === 'booking' ? <BookingSection value={settings.data.booking} /> : null}
               {current.key === 'cancellation' ? <CancellationSection value={settings.data.cancellation} /> : null}
               {current.key === 'payments' ? <PaymentsSection value={settings.data.payments} /> : null}
-              {current.key === 'guarantee' ? <GuaranteeSection value={settings.data.guarantee} /> : null}
               {current.key === 'finance' ? <FinanceSection value={settings.data.finance} /> : null}
               {current.key === 'tax' ? <TaxSection value={settings.data.tax} /> : null}
               {current.key === 'notifications' ? <NotificationsSection value={settings.data.notifications} /> : null}

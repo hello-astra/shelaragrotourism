@@ -47,21 +47,19 @@ async function main() {
   const quote = await call('POST', '/public/quote', { body: { checkIn, checkOut, rooms, couponCode: 'WELCOME10', email: guest.email } });
   log('Coupon WELCOME10 checked', `${quote.body.coupon?.applied ? 'applied' : `not applied (${quote.body.coupon?.message})`}; total ${formatMoney(quote.body.grandTotal)}`);
 
+  // The guest pays the full total by UPI first, then books with the transaction reference.
   const key = crypto.randomUUID();
-  const payload = { checkIn, checkOut, rooms, holdId: hold.body._id, holdToken: hold.body.holdToken, guest, couponCode: 'WELCOME10', paymentMethod: 'UPI' };
+  const utr = `UTR${Date.now()}`.slice(0, 16);
+  const payment = { amount: quote.body.grandTotal, reference: utr };
+  const payload = { checkIn, checkOut, rooms, holdId: hold.body._id, holdToken: hold.body.holdToken, guest, couponCode: 'WELCOME10', paymentMethod: 'UPI', payment };
   const booked = await call('POST', '/public/bookings', { body: payload, headers: { 'Idempotency-Key': key } });
   const replay = await call('POST', '/public/bookings', { body: payload, headers: { 'Idempotency-Key': key } });
   const ref = booked.body.booking.ref;
   const bookingToken = booked.body.bookingToken;
   log(
-    'Booking placed (idempotent; pending until the UPI advance is verified)',
-    `ref ${ref}, status ${booked.body.booking.status}, total ${formatMoney(booked.body.booking.pricing.grandTotal)}\nretry with the same Idempotency-Key → same ref ${replay.body.booking.ref}, Idempotent-Replayed: ${replay.headers.get('idempotent-replayed')}`,
+    'Guest pays by UPI and books (idempotent)',
+    `${formatMoney(payment.amount)} paid (UTR ${utr}) → ref ${ref}, status ${booked.body.booking.status}, payment pending verification\nretry with the same Idempotency-Key → same ref ${replay.body.booking.ref}, Idempotent-Replayed: ${replay.headers.get('idempotent-replayed')}`,
   );
-
-  const advance = Math.round(booked.body.booking.pricing.grandTotal * 0.3 / 100) * 100;
-  const utr = `UTR${Date.now()}`.slice(0, 16);
-  await call('POST', `/public/bookings/${ref}/upi-payment`, { body: { amount: advance, reference: utr }, headers: { 'X-Booking-Token': bookingToken } });
-  log('Guest pays by UPI and submits the UTR', `${formatMoney(advance)} (UTR ${utr}) → pending verification`);
 
   const login = await call('POST', '/auth/login', { body: { ...ADMIN, audience: 'admin' } });
   const token = login.body.accessToken;
@@ -70,7 +68,7 @@ async function main() {
   const detail = await call('GET', `/admin/bookings/${id}`, { token });
   const pending = detail.body.payments.find((p: any) => p.status === 'PENDING_VERIFICATION');
   await call('POST', `/admin/payments/${pending._id}/verify`, { token });
-  log('Staff verify the UPI payment against the bank statement', `payment ${pending._id} → VERIFIED`);
+  log('Staff verify the UPI payment against the bank statement', `payment ${pending._id} → VERIFIED, booking confirmed`);
 
   const changed = await call('POST', `/admin/bookings/${id}/dates`, { token, body: { checkIn, checkOut: addDays(checkOut, 1), expectedVersion: detail.body.booking.version } });
   log('Guest extends the stay by one night', `${changed.body.booking.nights} nights, new total ${formatMoney(changed.body.booking.pricing.grandTotal)}, balance ${formatMoney(changed.body.booking.finance.balanceDue)}${changed.body.warnings.length ? `\nwarnings: ${changed.body.warnings.join('; ')}` : ''}`);

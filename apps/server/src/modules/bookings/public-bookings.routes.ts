@@ -1,22 +1,21 @@
 import type { Request } from 'express';
 import { z } from 'zod';
-import { GUEST_PAYMENT_METHODS } from '@hms/shared';
+import { formatMoney, GUEST_PAYMENT_METHODS } from '@hms/shared';
 import type { Actor, AuthenticatedActor } from '@/core/context';
-import { notFound } from '@/core/errors';
+import { isAppError, notFound } from '@/core/errors';
 import { dateOnly, defineModule, money, objectId, route } from '@/core/http';
 import { signPurposeToken, verifyPurposeToken } from '@/modules/auth/tokens';
 import { availabilityCalendar, searchAvailability } from '@/modules/inventory/availability.service';
-import { bookingPayments, submitGuestUpiPayment } from '@/modules/payments/payments.service';
+import { notifyStaff } from '@/modules/notifications/notifications.service';
+import { bookingPayments, normaliseReference, submitGuestUpiPayment } from '@/modules/payments/payments.service';
 import { buildQuote, normaliseGuestKey, toQuoteDTO } from '@/modules/pricing/pricing.service';
 import { getCategory } from '@/modules/rooms/rooms.service';
 import { getSettings, hotelToday } from '@/modules/settings/settings.service';
 import { guestCancellationPreview, toGuestBooking } from './booking-utils';
 import { Booking, type BookingDoc } from './booking.model';
-import { createBooking, reconfirmBooking, requestCancellation } from './booking.service';
+import { createBooking, requestCancellation } from './booking.service';
 import { guestSchema } from './bookings.routes';
-import { guaranteePolicyLines, guaranteeState } from './guarantee';
-import { createHold, getHold, releaseHold } from './holds.service';
-import { confirmPhoneVerification, startPhoneVerification, verifiedPhoneAt } from './phone-verification';
+import { createHold, extendHold, getHold, releaseHold } from './holds.service';
 
 const roomRequest = z.object({
   categoryId: objectId,
@@ -24,8 +23,7 @@ const roomRequest = z.object({
   children: z.number().int().min(0).max(10).default(0),
 });
 
-/** Booking access token returned after checkout / lookup (kept in the browser session). */
-const BOOKING_TOKEN_TTL = 24 * 3600;
+const BOOKING_TOKEN_TTL = 2 * 3600;
 
 function guestActor(booking: Pick<BookingDoc, 'guest'>, actor: AuthenticatedActor | null, ip: string): Actor {
   return actor ? { ...actor, type: actor.isStaff ? 'USER' : 'GUEST' } : { type: 'GUEST', name: booking.guest.name, ip };
@@ -44,6 +42,9 @@ async function accessibleBooking(ref: string, req: Request, actor: Authenticated
   throw notFound('Booking');
 }
 
+/** Errors after which a guest who has already paid by UPI is left without a booking: staff must follow up. */
+const PAID_NOT_BOOKED_SKIP = new Set(['DUPLICATE_PAYMENT_REFERENCE', 'IDEMPOTENCY_IN_PROGRESS', 'IDEMPOTENCY_KEY_REUSED', 'VALIDATION_ERROR', 'INVALID_REFERENCE']);
+
 async function guestView(booking: BookingDoc) {
   const [settings, today, payments] = await Promise.all([getSettings(), hotelToday(), bookingPayments(String(booking._id))]);
   return {
@@ -52,8 +53,6 @@ async function guestView(booking: BookingDoc) {
       .filter((p) => p.status !== 'REJECTED' && p.status !== 'VOIDED')
       .map((p) => ({ _id: p._id, type: p.type, method: p.method, amount: p.amount, reference: p.reference, paidAt: p.paidAt, status: p.status })),
     cancellationPreview: guestCancellationPreview(booking, today, settings),
-    guaranteeState: guaranteeState(booking, settings),
-    guaranteePolicy: booking.guarantee ? guaranteePolicyLines(settings) : [],
     upi: settings.payments.upiVpa ? { vpa: settings.payments.upiVpa, payeeName: settings.payments.upiPayeeName || settings.hotel.name } : null,
     cancellationPolicy: settings.cancellation.policyText,
   };
@@ -135,6 +134,14 @@ export const publicBookingRoutes = defineModule({
       handler: ({ params, req }) => getHold(params.id, req.header('X-Hold-Token') ?? ''),
     }),
     route({
+      method: 'post',
+      path: '/holds/:id/extend',
+      summary: 'Give the guest a fresh hold window while they pay by UPI (requires X-Hold-Token)',
+      rateLimit: 'publicWrite',
+      params: z.object({ id: objectId }),
+      handler: ({ params, req }) => extendHold(params.id, req.header('X-Hold-Token') ?? ''),
+    }),
+    route({
       method: 'delete',
       path: '/holds/:id',
       summary: 'Release a hold (requires X-Hold-Token)',
@@ -145,26 +152,8 @@ export const publicBookingRoutes = defineModule({
     }),
     route({
       method: 'post',
-      path: '/phone-verifications',
-      summary: 'Send a one-time code to a mobile number on WhatsApp (required for pay-at-hotel bookings)',
-      rateLimit: 'otp',
-      body: z.object({ phone: z.string().trim().regex(/^[+\d][\d\s-]{6,18}$/, 'Enter a valid phone number') }),
-      status: 201,
-      handler: ({ body, ip }) => startPhoneVerification(body.phone, ip),
-    }),
-    route({
-      method: 'post',
-      path: '/phone-verifications/:id/confirm',
-      summary: 'Check a one-time code; returns a phone token for checkout and whether pay-at-hotel is available',
-      rateLimit: 'otp',
-      params: z.object({ id: objectId }),
-      body: z.object({ code: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit code'), email: z.string().trim().email().max(200).optional().or(z.literal('')) }),
-      handler: ({ params, body }) => confirmPhoneVerification(params.id, body.code, body.email || null),
-    }),
-    route({
-      method: 'post',
       path: '/bookings',
-      summary: 'Confirm a reservation from a hold (Idempotency-Key required)',
+      summary: 'Book from a hold after paying by UPI: the full total, or the advance to pay at the hotel (Idempotency-Key required)',
       auth: 'optional',
       rateLimit: 'publicWrite',
       idempotency: 'required',
@@ -177,9 +166,13 @@ export const publicBookingRoutes = defineModule({
         guest: guestSchema,
         specialRequests: z.string().trim().max(1000).optional(),
         couponCode: z.string().trim().max(30).nullable().optional(),
+        /** UPI: the full total was paid. CASH: the advance was paid; the rest is paid at the hotel. */
         paymentMethod: z.enum(GUEST_PAYMENT_METHODS),
-        /** From POST /phone-verifications/:id/confirm; required to pay at the hotel. */
-        phoneToken: z.string().max(1000).nullable().optional(),
+        /** The UPI payment made before booking: the amount shown to the guest and the transaction reference (UTR). */
+        payment: z.object({
+          amount: money.refine((v) => v > 0, 'Amount must be positive'),
+          reference: z.string().trim().min(6).max(40),
+        }),
       }),
       status: 201,
       handler: async ({ body, actor, req, ip }) => {
@@ -195,13 +188,25 @@ export const publicBookingRoutes = defineModule({
             userId: actor && !actor.isStaff ? actor.userId : undefined,
             specialRequests: body.specialRequests,
             preferredPaymentMethod: body.paymentMethod,
+            checkoutPayment: { choice: body.paymentMethod, reference: body.payment.reference, amount: body.payment.amount },
             couponCode: body.couponCode,
             hold: { id: body.holdId, token: body.holdToken },
             idempotencyKey: `web:${req.header('Idempotency-Key')}`,
-            guaranteeRequest: { method: body.paymentMethod, phoneVerifiedAt: verifiedPhoneAt(body.phoneToken, body.guest.phone) },
           },
           actor ?? { type: 'GUEST', name: body.guest.name, ip },
-        );
+        ).catch(async (err) => {
+          // The guest has paid but no booking was made (hold expired, rooms gone, price changed…): alert staff to book or refund.
+          if (isAppError(err) && err.status < 500 && !PAID_NOT_BOOKED_SKIP.has(err.code)) {
+            const utr = normaliseReference(body.payment.reference) ?? body.payment.reference;
+            await notifyStaff(
+              'PAYMENT_SUBMITTED',
+              `Paid by UPI but not booked — UTR ${utr}`,
+              `${body.guest.name} (${body.guest.phone}${body.guest.email ? `, ${body.guest.email}` : ''}) paid ${formatMoney(body.payment.amount)} by UPI (UTR ${utr}) for ${body.checkIn} → ${body.checkOut}, but the booking could not be made: ${err.message} Check the bank statement, then book the stay or refund the guest.`,
+              `paid-not-booked:${utr}`,
+            ).catch(() => undefined);
+          }
+          throw err;
+        });
         return {
           booking: await guestView(booking),
           bookingToken: signPurposeToken({ typ: 'booking', sub: String(booking._id), ref: booking.ref }, BOOKING_TOKEN_TTL),
@@ -250,19 +255,6 @@ export const publicBookingRoutes = defineModule({
         const booking = await accessibleBooking(params.ref, req, actor);
         await submitGuestUpiPayment(String(booking._id), body, guestActor(booking, actor, ip));
         return guestView((await Booking.findById(booking._id).lean())!);
-      },
-    }),
-    route({
-      method: 'post',
-      path: '/bookings/:ref/reconfirm',
-      summary: 'Guest confirms they are still coming (pay-at-hotel bookings made well ahead)',
-      auth: 'optional',
-      rateLimit: 'publicWrite',
-      params: z.object({ ref: z.string().max(30) }),
-      handler: async ({ params, req, actor, ip }) => {
-        const booking = await accessibleBooking(params.ref, req, actor);
-        const result = await reconfirmBooking(String(booking._id), guestActor(booking, actor, ip));
-        return guestView(result.booking);
       },
     }),
     route({

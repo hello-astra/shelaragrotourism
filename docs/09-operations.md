@@ -38,25 +38,7 @@ Recurring jobs are registered as BullMQ job schedulers, so running several worke
 
 Generate secrets with `openssl rand -base64 48` (JWT) and `openssl rand -hex 32` (encryption key). Keep them in a secret manager, never in the repository.
 
-Hotel-level business rules (hold minutes, cancellation rules, tax slabs, finance conventions, UPI ID, no-show protection, staff notification recipients) live in the database and are edited in **Admin → Settings**.
-
-### WhatsApp templates
-
-Business-initiated WhatsApp messages must use templates approved in WhatsApp Manager, named `hms_<event in lower case>`, whose body variables match these parameters in order:
-
-| Template | Category | Variables |
-|---|---|---|
-| `hms_phone_otp` | Authentication (with a copy-code button) | {{1}} code |
-| `hms_booking_confirmed` | Utility | {{1}} guest name, {{2}} ref, {{3}} stay, {{4}} total, {{5}} booking link |
-| `hms_booking_pending` | Utility | {{1}} guest name, {{2}} ref, {{3}} stay, {{4}} total, {{5}} next step (pay the advance by … / reconfirm from …), {{6}} booking link |
-| `hms_reconfirm_request` | Utility | {{1}} guest name, {{2}} ref, {{3}} stay, {{4}} deadline, {{5}} confirm link |
-| `hms_booking_released` | Utility | {{1}} guest name, {{2}} ref, {{3}} stay, {{4}} reason |
-| `hms_checkin_reminder` | Utility | {{1}} guest name, {{2}} ref, {{3}} stay, {{4}} balance due, {{5}} arrival note, {{6}} booking link |
-| `hms_booking_modified` | Utility | {{1}} guest name, {{2}} ref, {{3}} stay, {{4}} total |
-| `hms_booking_cancelled` | Utility | {{1}} guest name, {{2}} ref, {{3}} stay, {{4}} refund due |
-| `hms_payment_received` | Utility | {{1}} guest name, {{2}} ref, {{3}} amount, {{4}} balance due |
-
-Booking links contain a booking access token: keep them out of any template preview text. Pay-at-hotel checkout depends on `hms_phone_otp`; in production, without WhatsApp configured, guests can only book with the UPI advance.
+Hotel-level business rules (hold minutes, cancellation rules, tax slabs, finance conventions, UPI ID, staff notification recipients) live in the database and are edited in **Admin → Settings**.
 
 ## 9.3 Local development
 

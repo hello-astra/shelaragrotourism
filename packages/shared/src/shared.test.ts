@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   addDays,
   allocateProportionally,
+  cashAdvanceAmount,
   dateInTimeZone,
   dayOfWeek,
   diffDays,
@@ -15,18 +16,23 @@ import {
   startOfNextMonth,
   toMajor,
   toMinor,
-  zonedDateTime,
 } from './index';
 
-describe('date-only helpers', () => {
-  it('finds the instant of a local wall-clock time', () => {
-    expect(zonedDateTime('2026-12-24', '18:00', 'Asia/Kolkata').toISOString()).toBe('2026-12-24T12:30:00.000Z');
-    expect(zonedDateTime('2026-12-24', '00:30', 'Asia/Kolkata').toISOString()).toBe('2026-12-23T19:00:00.000Z');
-    // Either side of a daylight-saving change.
-    expect(zonedDateTime('2026-03-07', '13:00', 'America/New_York').toISOString()).toBe('2026-03-07T18:00:00.000Z');
-    expect(zonedDateTime('2026-03-09', '13:00', 'America/New_York').toISOString()).toBe('2026-03-09T17:00:00.000Z');
+describe('pay-at-hotel advance', () => {
+  const rule = { cashAdvanceThreshold: 400000, cashAdvanceBelow: 150000, cashAdvanceAbove: 200000 };
+  it('charges the lower advance up to the threshold and the higher one above it', () => {
+    expect(cashAdvanceAmount(399900, rule)).toBe(150000);
+    expect(cashAdvanceAmount(400000, rule)).toBe(150000);
+    expect(cashAdvanceAmount(400100, rule)).toBe(200000);
+    expect(cashAdvanceAmount(1250000, rule)).toBe(200000);
   });
+  it('never asks for more than the booking total', () => {
+    expect(cashAdvanceAmount(120000, rule)).toBe(120000);
+    expect(cashAdvanceAmount(0, rule)).toBe(0);
+  });
+});
 
+describe('date-only helpers', () => {
   it('validates real calendar dates only', () => {
     expect(isDateOnly('2026-02-28')).toBe(true);
     expect(isDateOnly('2026-02-29')).toBe(false);

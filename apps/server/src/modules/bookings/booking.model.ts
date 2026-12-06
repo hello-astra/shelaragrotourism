@@ -7,9 +7,6 @@ import {
   CHANNEL_CODES,
   CREATED_VIA,
   DISCOUNT_TYPES,
-  GUARANTEE_KINDS,
-  GUARANTEE_RELEASE_REASONS,
-  GUARANTEE_SECURED_BY,
   PAYMENT_METHODS,
   type BookingPaymentStatus,
   type BookingSource,
@@ -19,9 +16,6 @@ import {
   type CreatedVia,
   type DiscountKind,
   type DiscountType,
-  type GuaranteeKind,
-  type GuaranteeReleaseReason,
-  type GuaranteeSecuredBy,
   type PaymentMethod,
 } from '@hms/shared';
 
@@ -70,21 +64,6 @@ export interface BookingFinance {
   paymentStatus: BookingPaymentStatus;
 }
 
-/** No-show protection of a website booking. See guarantee.ts for the rules. */
-export interface BookingGuarantee {
-  kind: GuaranteeKind;
-  advanceAmount: number;
-  phoneVerifiedAt?: Date;
-  deadline?: Date;
-  reconfirmFrom?: Date;
-  reconfirmRequestedAt?: Date;
-  securedAt?: Date;
-  securedBy?: GuaranteeSecuredBy;
-  holdForArrival?: boolean;
-  holdForArrivalBy?: ActorSnapshot;
-  released?: GuaranteeReleaseReason;
-}
-
 export interface BookingDoc {
   _id: Types.ObjectId;
   ref: string;
@@ -95,8 +74,6 @@ export interface BookingDoc {
   userId?: Types.ObjectId;
   guest: { name: string; email?: string; phone: string; address?: string; city?: string; country?: string };
   guestKey?: string;
-  /** Last 10 digits of the guest's phone, for matching a guest across bookings (no-show history, limits). */
-  phoneKey?: string;
   checkIn: string;
   checkOut: string;
   nights: number;
@@ -120,8 +97,9 @@ export interface BookingDoc {
   noShowFee?: number;
   status: BookingStatus;
   preferredPaymentMethod?: PaymentMethod;
+  /** Website bookings: UPI amount (paise) paid at checkout — the total, or the advance for "pay at hotel". Confirmed once verified. */
+  prepaymentRequired?: number;
   finance: BookingFinance;
-  guarantee?: BookingGuarantee;
   cancellation?: {
     requestedAt?: Date;
     requestReason?: string;
@@ -206,7 +184,6 @@ const bookingSchema = new Schema<BookingDoc>(
       country: String,
     },
     guestKey: String,
-    phoneKey: String,
     checkIn: { type: String, required: true },
     checkOut: { type: String, required: true },
     nights: { type: Number, required: true, min: 1 },
@@ -231,6 +208,7 @@ const bookingSchema = new Schema<BookingDoc>(
     noShowFee: Number,
     status: { type: String, enum: BOOKING_STATUSES, required: true },
     preferredPaymentMethod: { type: String, enum: PAYMENT_METHODS },
+    prepaymentRequired: { type: Number, min: 0 },
     finance: {
       _id: false,
       chargeable: { type: Number, default: 0 },
@@ -245,25 +223,6 @@ const bookingSchema = new Schema<BookingDoc>(
       balanceDue: { type: Number, default: 0 },
       refundDue: { type: Number, default: 0 },
       paymentStatus: { type: String, enum: BOOKING_PAYMENT_STATUSES, default: 'UNPAID' },
-    },
-    guarantee: {
-      type: new Schema<BookingGuarantee>(
-        {
-          kind: { type: String, enum: GUARANTEE_KINDS, required: true },
-          advanceAmount: { type: Number, default: 0, min: 0 },
-          phoneVerifiedAt: Date,
-          deadline: Date,
-          reconfirmFrom: Date,
-          reconfirmRequestedAt: Date,
-          securedAt: Date,
-          securedBy: { type: String, enum: GUARANTEE_SECURED_BY },
-          holdForArrival: Boolean,
-          holdForArrivalBy: actorSnapshot,
-          released: { type: String, enum: GUARANTEE_RELEASE_REASONS },
-        },
-        { _id: false },
-      ),
-      default: undefined,
     },
     cancellation: {
       _id: false,
@@ -306,9 +265,6 @@ bookingSchema.index({ createdAt: -1 });
 bookingSchema.index({ userId: 1, createdAt: -1 });
 bookingSchema.index({ 'guest.phone': 1 });
 bookingSchema.index({ 'guest.email': 1 });
-bookingSchema.index({ phoneKey: 1, status: 1 });
-// Maintenance sweeps of unsecured website bookings (deadlines, reconfirmation requests, arrival-day release).
-bookingSchema.index({ 'guarantee.kind': 1, status: 1, checkIn: 1 }, { partialFilterExpression: { 'guarantee.kind': { $exists: true } } });
 bookingSchema.index({ source: 1, channel: 1, checkIn: 1 });
 bookingSchema.index({ 'finance.paymentStatus': 1, checkIn: 1 });
 bookingSchema.index({ idempotencyKey: 1 }, { unique: true, partialFilterExpression: { idempotencyKey: { $type: 'string' } } });

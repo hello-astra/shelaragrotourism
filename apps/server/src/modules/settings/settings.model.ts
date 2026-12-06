@@ -18,7 +18,6 @@ const schema = new Schema<SettingsDoc>(
     finance: { type: Schema.Types.Mixed, default: {} },
     tax: { type: Schema.Types.Mixed, default: {} },
     notifications: { type: Schema.Types.Mixed, default: {} },
-    guarantee: { type: Schema.Types.Mixed, default: {} },
     channels: { type: Schema.Types.Mixed, default: {} },
     updatedBy: { type: Schema.Types.Mixed },
   },

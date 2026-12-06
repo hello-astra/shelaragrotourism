@@ -26,6 +26,16 @@ export function roundToRupee(minor: Minor): Minor {
   return Math.round(minor / 100) * 100;
 }
 
+/**
+ * UPI advance a website "pay at hotel" booking must pay to be confirmed: `cashAdvanceBelow` when the
+ * booking total is up to `cashAdvanceThreshold`, `cashAdvanceAbove` when it is more; never more than the total.
+ */
+export function cashAdvanceAmount(total: Minor, rule: { cashAdvanceThreshold: Minor; cashAdvanceBelow: Minor; cashAdvanceAbove: Minor }): Minor {
+  if (total <= 0) return 0;
+  const amount = total > rule.cashAdvanceThreshold ? rule.cashAdvanceAbove : rule.cashAdvanceBelow;
+  return Math.min(total, Math.max(0, amount));
+}
+
 export function sumMinor(values: Iterable<Minor>): Minor {
   let total = 0;
   for (const v of values) total += v;

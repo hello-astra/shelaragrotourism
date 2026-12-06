@@ -43,10 +43,8 @@ export function guestCancellationPreview(
   today: DateOnly,
   settings: SettingsDTO,
 ): CancellationPreviewDTO {
-  // An unconfirmed booking with nothing paid is cancelled at once and free, so guests release rooms instead of not turning up.
-  const tentative = booking.status === 'PENDING' && booking.finance.netPaid <= 0 && booking.finance.pendingVerification <= 0;
-  const { feePercent, fee } = tentative ? { feePercent: 0, fee: 0 } : cancellationPolicyFee(booking, today, settings);
-  const base = { mode: tentative ? ('AUTO' as const) : settings.cancellation.mode, feePercent, fee, refundable: Math.max(0, booking.finance.netPaid - fee) };
+  const { feePercent, fee } = cancellationPolicyFee(booking, today, settings);
+  const base = { mode: settings.cancellation.mode, feePercent, fee, refundable: Math.max(0, booking.finance.netPaid - fee) };
   if (!settings.cancellation.allowGuestCancellation) return { ...base, allowed: false, reason: 'Please contact the hotel to cancel this booking.' };
   if (booking.source === 'OTA') return { ...base, allowed: false, reason: 'This booking was made through an online travel agency. Please cancel it there.' };
   if (!['PENDING', 'CONFIRMED'].includes(booking.status)) return { ...base, allowed: false, reason: 'This booking can no longer be cancelled online.' };
@@ -59,7 +57,7 @@ export function guestCancellationPreview(
 
 type LeanBooking = BookingDoc | (Record<string, unknown> & Partial<BookingDoc>);
 
-const INTERNAL_FIELDS = ['guestKey', 'phoneKey', 'idempotencyKey', 'holdId'] as const;
+const INTERNAL_FIELDS = ['guestKey', 'idempotencyKey', 'holdId'] as const;
 const OPTIONAL_OBJECTS = ['legacy', 'channelRef', 'cancellation', 'otaCommission'] as const;
 
 /** Staff view: everything except purely internal bookkeeping fields. */
@@ -83,11 +81,6 @@ export function toGuestBooking(b: LeanBooking): Record<string, unknown> {
   for (const f of ['remarks', 'otaCommission', 'legacy', 'createdBy', 'updatedBy', 'userId']) delete out[f];
   const channelRef = out.channelRef as BookingDoc['channelRef'];
   if (channelRef) out.channelRef = { otaReservationId: channelRef.otaReservationId, otaConfirmationCode: channelRef.otaConfirmationCode };
-  const guarantee = out.guarantee as BookingDoc['guarantee'];
-  if (guarantee) {
-    const { holdForArrivalBy: _staff, ...rest } = guarantee;
-    out.guarantee = rest;
-  }
   const cancellation = out.cancellation as BookingDoc['cancellation'];
   if (cancellation) {
     out.cancellation = {

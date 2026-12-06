@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { addDays, eachNight, percentOf } from '@hms/shared';
 import { Booking } from '@/modules/bookings/booking.model';
 import {
@@ -25,6 +25,11 @@ async function booked(categoryId: string, date: string) {
 }
 
 describe('website checkout', () => {
+  beforeAll(async () => {
+    // Website bookings are paid by UPI at checkout, which needs the hotel's UPI ID.
+    await updateSettingsSection('payments', { upiVpa: 'hotel@okaxis' }, ADMIN);
+  });
+
   it('holds rooms, books idempotently and replays the original response', async () => {
     const { categoryId } = await seedCategory({ rooms: 2 });
     const stay = { checkIn: day(30), checkOut: day(32), rooms: [{ categoryId, adults: 2, children: 1 }] };
@@ -38,9 +43,12 @@ describe('website checkout', () => {
     expect(hold.body.quote.grandTotal).toBe(option.stayTotal);
 
     const key = idem();
-    const payload = { ...stay, holdId: hold.body._id, holdToken: hold.body.holdToken, guest, paymentMethod: 'UPI' };
+    // Paid in full by UPI at checkout: booked, pending until staff verify the payment.
+    const payment = { amount: hold.body.quote.grandTotal, reference: 'UTR500000000001' };
+    const payload = { ...stay, holdId: hold.body._id, holdToken: hold.body.holdToken, guest, paymentMethod: 'UPI', payment };
     const first = await api().post('/api/v1/public/bookings').set('Idempotency-Key', key).send(payload).expect(201);
-    expect(first.body.booking).toMatchObject({ status: 'CONFIRMED', source: 'WEBSITE', nights: 2, roomNights: 2 });
+    expect(first.body.booking).toMatchObject({ status: 'PENDING', source: 'WEBSITE', nights: 2, roomNights: 2, prepaymentRequired: payment.amount });
+    expect(first.body.booking.finance).toMatchObject({ pendingVerification: payment.amount, netPaid: 0 });
     expect(first.body.booking.remarks).toBeUndefined(); // guest view hides internal fields
     expect(first.body.bookingToken).toBeTruthy();
 
@@ -67,7 +75,8 @@ describe('website checkout', () => {
     const { categoryId } = await seedCategory({ rooms: 1 });
     const stay = { checkIn: day(33), checkOut: day(34), rooms: [{ categoryId, adults: 2, children: 0 }] };
     const hold = await api().post('/api/v1/public/holds').send(stay).expect(201);
-    const payload = { ...stay, holdId: hold.body._id, holdToken: hold.body.holdToken, guest, paymentMethod: 'UPI' };
+    const payment = { amount: hold.body.quote.grandTotal, reference: 'UTR500000000002' };
+    const payload = { ...stay, holdId: hold.body._id, holdToken: hold.body.holdToken, guest, paymentMethod: 'UPI', payment };
     expect((await api().post('/api/v1/public/bookings').send(payload).expect(400)).body.error.code).toBe('IDEMPOTENCY_KEY_REQUIRED');
     const wrongToken = await api().post('/api/v1/public/bookings').set('Idempotency-Key', idem()).send({ ...payload, holdToken: 'x'.repeat(32) }).expect(404);
     expect(wrongToken.body.error.code).toBe('NOT_FOUND');
@@ -86,7 +95,7 @@ describe('website checkout', () => {
     const late = await api()
       .post('/api/v1/public/bookings')
       .set('Idempotency-Key', idem())
-      .send({ ...stay, holdId: hold.body._id, holdToken: hold.body.holdToken, guest, paymentMethod: 'UPI' })
+      .send({ ...stay, holdId: hold.body._id, holdToken: hold.body.holdToken, guest, paymentMethod: 'UPI', payment: { amount: hold.body.quote.grandTotal, reference: 'UTR500000000003' } })
       .expect(409);
     expect(late.body.error.code).toBe('HOLD_EXPIRED');
 

@@ -112,6 +112,23 @@ export async function getHold(holdId: string, token: string): Promise<HoldDTO> {
   };
 }
 
+/**
+ * A fresh hold window while the guest pays by UPI at checkout, so the room is not lost mid-payment.
+ * A hold never lasts more than twice settings.booking.holdMinutes from its creation.
+ */
+export async function extendHold(holdId: string, token: string): Promise<{ expiresAt: string }> {
+  const settings = await getSettings();
+  const hold = await InventoryHold.findById(holdId).lean();
+  if (!hold || !verifyHoldToken(hold.tokenHash, token)) throw notFound('Hold');
+  const now = Date.now();
+  if (hold.status !== 'ACTIVE' || hold.expiresAt.getTime() <= now) throw conflict('HOLD_EXPIRED', 'Your room hold has expired. Please check availability again.');
+  const windowMs = settings.booking.holdMinutes * 60_000;
+  const latest = hold.createdAt.getTime() + 2 * windowMs;
+  const expiresAt = new Date(Math.max(hold.expiresAt.getTime(), Math.min(now + windowMs, latest)));
+  await InventoryHold.updateOne({ _id: hold._id, status: 'ACTIVE' }, { $set: { expiresAt } });
+  return { expiresAt: expiresAt.toISOString() };
+}
+
 /** Guest-initiated release (e.g. changed their mind); idempotent. */
 export async function releaseHold(holdId: string, token: string): Promise<void> {
   const existing = await InventoryHold.findById(holdId).lean();

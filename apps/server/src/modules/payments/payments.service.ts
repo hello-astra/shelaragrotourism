@@ -16,7 +16,7 @@ import { runInTransaction } from '@/db/mongo';
 import { writeAudit } from '@/modules/audit/audit.service';
 import { financeFromLedger } from '@/modules/bookings/booking-finance';
 import { Booking, type BookingDoc } from '@/modules/bookings/booking.model';
-import { extendAdvanceDeadline, secureByPayment } from '@/modules/bookings/guarantee';
+import { confirmIfPrepaid } from '@/modules/bookings/prepayment';
 import { dispatchSoon, notifyBookingEvent } from '@/modules/notifications/notifications.service';
 import { getSettings } from '@/modules/settings/settings.service';
 import { publish } from '@/realtime/events';
@@ -67,7 +67,8 @@ export async function insertPayment(
   opts: { status: PaymentStatus; submittedByGuest?: boolean; idempotencyKey?: string; settings: SettingsDTO },
 ): Promise<PaymentDoc> {
   const { settings } = opts;
-  const allowed = opts.submittedByGuest ? settings.payments.guestMethods : settings.payments.enabledMethods;
+  // Guests can only send UPI, to the hotel's UPI ID (also for pay-at-hotel advances at checkout).
+  const allowed = opts.submittedByGuest ? (settings.payments.upiVpa ? ['UPI'] : []) : settings.payments.enabledMethods;
   if (!(allowed as string[]).includes(input.method)) throw badRequest('PAYMENT_METHOD_DISABLED', `${input.method} payments are not enabled`);
   if (!Number.isInteger(input.amount) || input.amount <= 0) throw badRequest('INVALID_AMOUNT', 'Amount must be a positive whole number of paise');
   const reference = normaliseReference(input.reference);
@@ -159,9 +160,9 @@ export async function recordPayment(
           dedupeSuffix: String(payment._id),
           extra: { amount: formatMoney(payment.amount), method: payment.method },
         });
-        const secured = await secureByPayment(session, booking, finance, actor);
-        confirmed = secured.confirmed;
-        notificationIds = notificationIds.concat(secured.notificationIds);
+        const advance = await confirmIfPrepaid(session, booking, finance, actor);
+        confirmed = advance.confirmed;
+        notificationIds = notificationIds.concat(advance.notificationIds);
       }
       return { payment, finance, ref: booking.ref, confirmed };
     },
@@ -183,8 +184,11 @@ export async function submitGuestUpiPayment(bookingId: string, input: { amount: 
       const booking = await Booking.findById(bookingId).session(session).lean();
       if (!booking) throw notFound('Booking');
       if (['CANCELLED', 'NO_SHOW'].includes(booking.status)) throw unprocessable('BOOKING_CLOSED', 'This booking is no longer active');
-      if (input.amount > booking.finance.balanceDue - booking.finance.pendingVerification) {
-        throw unprocessable('AMOUNT_EXCEEDS_BALANCE', `Amount exceeds the balance due (${formatMoney(booking.finance.balanceDue)})`);
+      // Guests pay the whole outstanding balance, never an amount of their choosing.
+      const outstanding = booking.finance.balanceDue - booking.finance.pendingVerification;
+      if (outstanding <= 0) throw unprocessable('NOTHING_DUE', 'There is nothing left to pay on this booking');
+      if (input.amount !== outstanding) {
+        throw unprocessable('AMOUNT_MISMATCH', `Please pay the full balance of ${formatMoney(outstanding)}`, { required: outstanding });
       }
       const p = await insertPayment(session, booking, { method: 'UPI', amount: input.amount, reference: input.reference }, actor, {
         status: 'PENDING_VERIFICATION',
@@ -228,11 +232,11 @@ const TRANSITIONS: Record<StatusAction, { from: PaymentStatus[]; to: PaymentStat
 export async function changePaymentStatus(paymentId: string, action: StatusAction, actor: Actor, reason?: string): Promise<PaymentDoc> {
   if ((action === 'void' || action === 'reject') && !reason?.trim()) throw badRequest('REASON_REQUIRED', 'A reason is required');
   const { from, to } = TRANSITIONS[action];
-  const settings = await getSettings();
   let notificationIds: string[] = [];
   let confirmed = false;
   const updated = await runInTransaction(
     async (session) => {
+      confirmed = false;
       const by = { userId: actor.userId, name: actor.name };
       const set: Record<string, unknown> = { status: to };
       if (action === 'verify') Object.assign(set, { verifiedBy: by, verifiedAt: new Date() });
@@ -261,17 +265,15 @@ export async function changePaymentStatus(paymentId: string, action: StatusActio
         meta: { paymentId },
         session,
       });
-      confirmed = false;
       if (action === 'verify' && payment.type === 'PAYMENT') {
         notificationIds = await notifyBookingEvent(session, { ...booking, finance }, 'PAYMENT_RECEIVED', {
           dedupeSuffix: `${paymentId}:verified`,
           extra: { amount: formatMoney(payment.amount), method: payment.method },
         });
-        const secured = await secureByPayment(session, booking, finance, actor);
-        confirmed = secured.confirmed;
-        notificationIds = notificationIds.concat(secured.notificationIds);
+        const advance = await confirmIfPrepaid(session, booking, finance, actor);
+        confirmed = advance.confirmed;
+        notificationIds = notificationIds.concat(advance.notificationIds);
       }
-      if (action === 'reject' && payment.type === 'PAYMENT') await extendAdvanceDeadline(session, booking._id, settings);
       return payment;
     },
     { label: `payment-${action}` },
@@ -279,6 +281,11 @@ export async function changePaymentStatus(paymentId: string, action: StatusActio
   await dispatchSoon(notificationIds);
   publish({ type: 'payment.changed', bookingId: String(updated.bookingId), paymentId, ref: updated.bookingRef, action });
   if (confirmed) publish({ type: 'booking.status', bookingId: String(updated.bookingId), ref: updated.bookingRef, status: 'CONFIRMED' });
+  if (action === 'reject' && updated.type === 'PAYMENT') {
+    // A website booking whose checkout UPI payment never arrived is not kept. (Imported lazily: the booking service imports this module.)
+    const { cancelIfPrepaymentFailed } = await import('@/modules/bookings/booking.service');
+    await cancelIfPrepaymentFailed(String(updated.bookingId), actor);
+  }
   return updated;
 }
 

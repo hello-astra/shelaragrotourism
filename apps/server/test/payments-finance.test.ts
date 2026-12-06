@@ -60,21 +60,34 @@ describe('payment ledger', () => {
   });
 
   it('counts a guest-submitted UPI payment only after staff verification', async () => {
+    await updateSettingsSection('payments', { upiVpa: 'hotel@okaxis' }, ADMIN); // guests pay by UPI to the hotel's UPI ID
     const { categoryId } = await seedCategory({ rooms: 1, basePrice: 300000 });
     const b = await adminBooking(categoryId, day(18), day(19));
     const lookup = await api().post('/api/v1/public/bookings/lookup').send({ ref: b.ref, contact: '98765 43210' }).expect(200);
     const submitted = await api()
       .post(`/api/v1/public/bookings/${b.ref}/upi-payment`)
       .set('X-Booking-Token', lookup.body.bookingToken)
-      .send({ amount: 100000, reference: 'UTR777777777777' })
+      .send({ amount: 300000, reference: 'UTR777777777777' })
       .expect(201);
-    expect(submitted.body.finance).toMatchObject({ paid: 0, pendingVerification: 100000 });
+    expect(submitted.body.finance).toMatchObject({ paid: 0, pendingVerification: 300000 });
     const pending = await Payment.findOne({ bookingId: b._id }).lean();
     const { token } = await staffToken();
     const verified = await api().post(`/api/v1/admin/payments/${pending!._id}/verify`).set('Authorization', `Bearer ${token}`).expect(200);
     expect(verified.body.status).toBe('VERIFIED');
     const detail = await api().get(`/api/v1/admin/bookings/${b._id}`).set('Authorization', `Bearer ${token}`).expect(200);
-    expect(detail.body.booking.finance).toMatchObject({ paid: 100000, pendingVerification: 0, bankAdvance: 100000 });
+    expect(detail.body.booking.finance).toMatchObject({ paid: 300000, pendingVerification: 0, bankAdvance: 300000 });
+  });
+
+  it('only accepts the full outstanding balance from a guest, never an amount of their choosing', async () => {
+    const { categoryId } = await seedCategory({ rooms: 1, basePrice: 300000 });
+    const b = await adminBooking(categoryId, day(40), day(41));
+    const lookup = await api().post('/api/v1/public/bookings/lookup').send({ ref: b.ref, contact: '98765 43210' }).expect(200);
+    const partial = await api()
+      .post(`/api/v1/public/bookings/${b.ref}/upi-payment`)
+      .set('X-Booking-Token', lookup.body.bookingToken)
+      .send({ amount: 100000, reference: 'UTR888888888888' })
+      .expect(422);
+    expect(partial.body.error).toMatchObject({ code: 'AMOUNT_MISMATCH', details: { required: 300000 } });
   });
 });
 

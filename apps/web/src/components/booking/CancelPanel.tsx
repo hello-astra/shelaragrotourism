@@ -1,6 +1,6 @@
 import { formatMoney } from '@hms/shared';
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { toast } from 'sonner';
 import { api, errorMessage } from '@/lib/api';
 import { getBookingToken } from '@/lib/session-storage';
@@ -11,18 +11,13 @@ import { Field, Textarea } from '../ui/Field';
 import { Notice } from '../ui/States';
 
 /** Cancellation according to the hotel's policy: immediate (AUTO) or a request staff confirm (REQUEST). */
-export function CancelPanel({ booking, openKey = 0 }: { booking: GuestBookingView; /** Changing this (e.g. a cancel link was followed) opens the dialog. */ openKey?: number }) {
+export function CancelPanel({ booking }: { booking: GuestBookingView }) {
   const qc = useQueryClient();
   const preview = booking.cancellationPreview;
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const canCancel = !!preview?.allowed && booking.status !== 'CANCELLED' && booking.cancellation?.requestStatus !== 'REQUESTED';
-
-  useEffect(() => {
-    if (openKey > 0 && canCancel) setOpen(true);
-  }, [openKey, canCancel]);
 
   if (booking.status === 'CANCELLED') {
     return (

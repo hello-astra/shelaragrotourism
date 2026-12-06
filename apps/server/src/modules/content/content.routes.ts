@@ -9,7 +9,6 @@ import { defineModule, idParams, pagination, route } from '@/core/http';
 import { searchRegex, slugify } from '@/core/strings';
 import { writeAudit } from '@/modules/audit/audit.service';
 import { signPurposeToken, verifyPurposeToken } from '@/modules/auth/tokens';
-import { advanceEnabled, guaranteePolicyLines } from '@/modules/bookings/guarantee';
 import { notifyStaff } from '@/modules/notifications/notifications.service';
 import { Promotion } from '@/modules/pricing/pricing.models';
 import { RoomCategory } from '@/modules/rooms/rooms.models';
@@ -492,18 +491,15 @@ export const publicContentRoutes = defineModule({
             holdMinutes: settings.booking.holdMinutes,
             guestPaymentMethods: settings.payments.guestMethods,
             upiEnabled: Boolean(settings.payments.upiVpa),
+            // Checkout payment: guests pay by UPI before the booking is made — the total, or this advance to pay at the hotel.
+            upi: settings.payments.upiVpa ? { vpa: settings.payments.upiVpa, payeeName: settings.payments.upiPayeeName || settings.hotel.name } : null,
+            cashAdvance: {
+              threshold: settings.payments.cashAdvanceThreshold,
+              below: settings.payments.cashAdvanceBelow,
+              above: settings.payments.cashAdvanceAbove,
+            },
             cancellationPolicy: settings.cancellation.policyText,
             allowGuestCancellation: settings.cancellation.allowGuestCancellation,
-            guarantee: {
-              advanceEnabled: advanceEnabled(settings),
-              advancePercent: settings.guarantee.advancePercent,
-              minAdvance: settings.guarantee.minAdvance,
-              advanceDueHours: settings.guarantee.advanceDueHours,
-              payAtHotelOtp: settings.guarantee.payAtHotelOtp,
-              payAtHotelMaxRooms: settings.guarantee.payAtHotelMaxRooms,
-              payAtHotelMaxNights: settings.guarantee.payAtHotelMaxNights,
-            },
-            guaranteePolicy: guaranteePolicyLines(settings),
             today: await hotelToday(),
             // How guests book: this site's checkout, or the hotel's Stayflexi booking engine.
             engine:

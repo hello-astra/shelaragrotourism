@@ -68,6 +68,10 @@ const sectionSchemas = {
       upiVpa: z.string().trim().max(100).refine((v) => !v || /^[\w.-]{2,}@[\w.-]{2,}$/.test(v), 'Invalid UPI ID'),
       upiPayeeName: z.string().trim().max(100),
       allowGuestUpiReference: z.boolean(),
+      cashAdvanceThreshold: z.number().int().min(0).max(100_000_000),
+      // Pay-at-hotel guests always pay something at checkout: at least ₹1.
+      cashAdvanceBelow: z.number().int().min(100, 'The advance must be at least ₹1').max(100_000_000),
+      cashAdvanceAbove: z.number().int().min(100, 'The advance must be at least ₹1').max(100_000_000),
     })
     .partial(),
   finance: z
@@ -97,21 +101,6 @@ const sectionSchemas = {
       reminderHour: z.number().int().min(0).max(23),
     })
     .partial(),
-  guarantee: z
-    .object({
-      advancePercent: z.number().min(0).max(100),
-      minAdvance: z.number().int().min(0).max(10_000_000),
-      advanceDueHours: z.number().int().min(1).max(72),
-      payAtHotelOtp: z.boolean(),
-      reconfirmHours: z.number().int().min(0).max(336),
-      reconfirmDeadlineHours: z.number().int().min(0).max(336),
-      arrivalReleaseTime: z.union([time, z.literal('')]),
-      payAtHotelMaxActive: z.number().int().min(0).max(20),
-      payAtHotelMaxRooms: z.number().int().min(1).max(20),
-      payAtHotelMaxNights: z.number().int().min(1).max(90),
-      noShowLimit: z.number().int().min(0).max(10),
-    })
-    .partial(),
   channels: z
     .object({
       defaultRateAdjustmentPercent: z.number().min(-50).max(100),
@@ -132,12 +121,6 @@ async function assertSectionConsistent(section: Section, patch: Record<string, u
     if (next.websiteBookingMode === 'STAYFLEXI_EMBED' && !next.bookingEngineUrl) {
       throw badRequest('VALIDATION_ERROR', 'Add your Stayflexi booking-engine link before switching the website to it');
     }
-    return;
-  }
-  if (section !== 'guarantee') return;
-  const next = { ...(await getSettings()).guarantee, ...patch } as SettingsDTO['guarantee'];
-  if (next.reconfirmHours > 0 && next.reconfirmDeadlineHours >= next.reconfirmHours) {
-    throw badRequest('VALIDATION_ERROR', 'The release deadline must be fewer hours before check-in than the reconfirmation request');
   }
 }
 

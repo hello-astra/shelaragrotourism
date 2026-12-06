@@ -23,7 +23,6 @@ import {
   type BookingDTO,
   type BookingRoomDTO,
   type CancellationPreviewDTO,
-  type GuaranteeStateDTO,
   type PaymentDTO,
   type SettingsDTO,
 } from '@hms/shared';
@@ -57,59 +56,6 @@ interface Detail {
   audit: AuditLogDTO[];
   cancellationPreview: CancellationPreviewDTO;
   policyFee: { feePercent: number; fee: number; daysBefore: number };
-  /** No-show protection of a website booking (null for staff / OTA bookings). */
-  guaranteeState: GuaranteeStateDTO | null;
-  /** No-shows on record for this guest's phone or email (this booking included). */
-  guestHistory: { noShows: number };
-}
-
-const RELEASE_REASON: Record<NonNullable<NonNullable<BookingDTO['guarantee']>['released']>, string> = {
-  ADVANCE_UNPAID: 'the UPI advance was not paid in time',
-  NOT_RECONFIRMED: 'the guest did not reconfirm in time',
-  NOT_ARRIVED: 'the guest had not checked in by the release time on arrival day',
-};
-
-const SECURED_BY: Record<NonNullable<NonNullable<BookingDTO['guarantee']>['securedBy']>, string> = {
-  PAYMENT: 'Advance received',
-  GUEST: 'Guest confirmed',
-  STAFF: 'Staff confirmed',
-};
-
-/** Staff-facing summary of what keeps (or releases) a website booking. */
-function GuaranteeNotice({ booking: b, state, canHold, holding, onHold }: { booking: BookingDTO; state: GuaranteeStateDTO | null; canHold: boolean; holding: boolean; onHold: (hold: boolean) => void }) {
-  const g = b.guarantee;
-  if (!g || !state || !['PENDING', 'CONFIRMED'].includes(b.status)) return null;
-  const lines: string[] = [];
-  if (state.action === 'PAY_ADVANCE') {
-    lines.push(`Awaiting UPI advance of ${money(state.advanceOutstanding)}${state.deadline ? ` — released automatically at ${fmtDateTime(state.deadline)} if unpaid` : ''}.`);
-  } else if (state.action === 'AWAIT_VERIFICATION') {
-    lines.push('Advance reference submitted — verify the payment below to confirm the booking.');
-  } else if (state.action === 'WAIT_TO_RECONFIRM' || state.action === 'RECONFIRM') {
-    lines.push(
-      `Pay at hotel: guest ${state.action === 'RECONFIRM' ? 'has been' : 'will be'} asked to reconfirm from ${fmtDateTime(state.reconfirmFrom)}${state.deadline ? `; released at ${fmtDateTime(state.deadline)} if not` : ''}.`,
-    );
-  }
-  if (state.arrivalReleaseAt) lines.push(`Unpaid pay-at-hotel: becomes a no-show if not checked in by ${fmtDateTime(state.arrivalReleaseAt)} (arrival day).`);
-  if (g.holdForArrival) lines.push(`Held for late arrival${g.holdForArrivalBy?.name ? ` by ${g.holdForArrivalBy.name}` : ''} — it will not be released automatically.`);
-  // Holding matters only while an automatic release could still happen.
-  const releasable = !!state.deadline || !!state.arrivalReleaseAt;
-  if (!lines.length && !g.holdForArrival) return null;
-  return (
-    <Notice tone={g.holdForArrival ? 'sky' : 'amber'} className="flex flex-wrap items-center justify-between gap-3">
-      <span className="space-y-0.5">
-        {lines.map((l) => (
-          <span key={l} className="block">
-            {l}
-          </span>
-        ))}
-      </span>
-      {canHold && (g.holdForArrival || releasable) ? (
-        <Button size="sm" loading={holding} onClick={() => onHold(!g.holdForArrival)}>
-          {g.holdForArrival ? 'Stop holding' : 'Hold for late arrival'}
-        </Button>
-      ) : null}
-    </Notice>
-  );
 }
 
 function AuditEntry({ entry }: { entry: AuditLogDTO }) {
@@ -188,10 +134,6 @@ export default function BookingDetail() {
       api(`/admin/payments/${v.paymentId}/${v.action}`, { method: 'POST', body: v.action === 'verify' ? undefined : { reason: v.reason } }),
     { success: (_d, v) => ({ verify: 'Payment verified', reject: 'Payment rejected', void: 'Payment voided' })[v.action], invalidate },
   );
-  const holdForArrival = useAction(
-    (hold: boolean) => api<ModResult>(`/admin/bookings/${id}/hold-for-arrival`, { method: 'POST', body: { hold, expectedVersion: detail.data?.booking.version } }),
-    { success: (_d, hold) => (hold ? 'Room held for late arrival' : 'Automatic release re-enabled'), invalidate },
-  );
   const addRemark = useAction(() => api(`/admin/bookings/${id}/remarks`, { method: 'POST', body: { text: remark.trim() } }), {
     success: 'Remark added',
     invalidate: [['booking', id]],
@@ -208,6 +150,8 @@ export default function BookingDetail() {
         const arrived = today >= b.checkIn;
         const pendingRequest = b.cancellation?.requestStatus === 'REQUESTED';
         const pendingUpi = d.payments.filter((p) => p.status === 'PENDING_VERIFICATION');
+        // Website bookings are paid by UPI at checkout: the full total, or an advance with the rest at the hotel.
+        const prepaid = b.prepaymentRequired ? { label: b.prepaymentRequired < b.pricing.grandTotal ? 'advance — rest at the hotel' : 'full amount' } : null;
 
         const runStatus = async (action: 'confirm' | 'check-in' | 'check-out') => {
           const copy = {
@@ -273,11 +217,6 @@ export default function BookingDetail() {
                 <PaymentStatusBadge status={b.finance.paymentStatus} />
                 <SourceBadge source={b.source} channel={b.channel} />
                 {b.channelRef?.otaReservationId ? <Badge tone="violet">OTA ref {b.channelRef.otaReservationId}</Badge> : null}
-                {d.guestHistory?.noShows ? (
-                  <Badge tone="rose">
-                    {d.guestHistory.noShows} no-show{d.guestHistory.noShows > 1 ? 's' : ''} on record
-                  </Badge>
-                ) : null}
                 {b.source === 'LEGACY' ? <Badge>Imported{b.legacy?.sheet ? ` · ${b.legacy.sheet}` : ''}{b.legacy?.srNo ? ` · Sr. ${b.legacy.srNo}` : ''}</Badge> : null}
               </div>
             </PageHeader>
@@ -301,11 +240,13 @@ export default function BookingDetail() {
                   ) : null}
                 </Notice>
               ) : null}
-              <GuaranteeNotice booking={b} state={d.guaranteeState} canHold={canStatus} holding={holdForArrival.isPending} onHold={(hold) => holdForArrival.mutate(hold)} />
-              {b.guarantee?.released && (b.status === 'CANCELLED' || b.status === 'NO_SHOW') ? (
-                <Notice tone="gray">Released automatically because {RELEASE_REASON[b.guarantee.released]}. No fee was charged.</Notice>
-              ) : null}
               {b.needsRoomAssignment && active ? <Notice tone="amber">Some rooms are not assigned yet. Assign them below before check-in.</Notice> : null}
+              {prepaid && b.status === 'PENDING' ? (
+                <Notice tone="amber">
+                  Website booking: the guest paid {money(b.prepaymentRequired)} by UPI at checkout ({prepaid.label}). Verify the payment below to confirm the booking — rejecting it cancels the
+                  booking and releases the room.
+                </Notice>
+              ) : null}
               {pendingUpi.length ? (
                 <Notice tone="amber">
                   {pendingUpi.length} guest UPI payment{pendingUpi.length > 1 ? 's' : ''} ({money(pendingUpi.reduce((s, p) => s + p.amount, 0))}) waiting for verification against the bank statement.
@@ -506,7 +447,17 @@ export default function BookingDetail() {
                                   size="sm"
                                   variant="ghost"
                                   onClick={async () => {
-                                    const r = await confirmDialog({ title: 'Reject this payment?', message: 'Use this when the money did not arrive.', reasonLabel: 'Reason', reasonRequired: true, tone: 'danger', confirmLabel: 'Reject' });
+                                    const r = await confirmDialog({
+                                      title: 'Reject this payment?',
+                                      message:
+                                        prepaid && b.status === 'PENDING'
+                                          ? 'Use this when the money did not arrive. This was the checkout payment, so the booking will be cancelled and the room released.'
+                                          : 'Use this when the money did not arrive.',
+                                      reasonLabel: 'Reason',
+                                      reasonRequired: true,
+                                      tone: 'danger',
+                                      confirmLabel: 'Reject',
+                                    });
                                     if (r.ok) paymentAction.mutate({ paymentId: p._id, action: 'reject', reason: r.reason });
                                   }}
                                 >
@@ -609,13 +560,7 @@ export default function BookingDetail() {
                       ['Reference', <span key="r" className="font-mono">{b.ref}</span>],
                       ['Source', `${b.source === 'OTA' ? CHANNEL_LABELS[b.channel] : humanize(b.source)} · ${humanize(b.createdVia)}`],
                       ...(b.channelRef?.otaConfirmationCode ? ([['OTA confirmation', b.channelRef.otaConfirmationCode]] as [string, string][]) : []),
-                      ...(b.guarantee
-                        ? ([['Protection', b.guarantee.kind === 'ADVANCE' ? `Advance by UPI (${money(b.guarantee.advanceAmount)})` : 'Pay at hotel']] as [string, string][])
-                        : []),
-                      ...(b.guarantee?.phoneVerifiedAt ? ([['Mobile verified', fmtDateTime(b.guarantee.phoneVerifiedAt)]] as [string, string][]) : []),
-                      ...(b.guarantee?.securedAt
-                        ? ([['Secured', `${b.guarantee.securedBy ? SECURED_BY[b.guarantee.securedBy] : 'Secured'} · ${fmtDateTime(b.guarantee.securedAt)}`]] as [string, string][])
-                        : []),
+                      ...(prepaid ? ([['Paid at checkout (UPI)', `${money(b.prepaymentRequired)} · ${prepaid.label}`]] as [string, string][]) : []),
                       ['Created', fmtDateTime(b.createdAt)],
                       ['Created by', b.createdBy?.name ?? '—'],
                       ...(b.confirmedAt ? ([['Confirmed', fmtDateTime(b.confirmedAt)]] as [string, string][]) : []),

@@ -4,7 +4,7 @@ import { RedisStore, type RedisReply } from 'rate-limit-redis';
 import { isProd, isTest } from '@/config/env';
 import { getRedis, redisEnabled } from '@/db/redis';
 
-export type RateLimitClass = 'default' | 'auth' | 'refresh' | 'sensitive' | 'publicWrite' | 'webhook' | 'export' | 'otp';
+export type RateLimitClass = 'default' | 'auth' | 'refresh' | 'sensitive' | 'publicWrite' | 'webhook' | 'export';
 
 /*
  * Keys: hotel staff typically share one public IP, so authenticated traffic is limited
@@ -30,8 +30,6 @@ const LIMITS: Record<RateLimitClass, { windowMs: number; limit: number; key: (re
   publicWrite: { windowMs: 60_000, limit: 30 * factor, key: actorKey },
   webhook: { windowMs: 60_000, limit: 600 * factor, key: (req) => `hook:${req.params?.connectionId ?? ''}:${req.ip}` },
   export: { windowMs: 60_000, limit: 10 * factor, key: actorKey },
-  // One-time codes: per IP (the service also caps codes per phone number).
-  otp: { windowMs: 15 * 60_000, limit: 10 * factor, key: (req) => `ip:${req.ip}` },
 };
 
 const limiters = new Map<RateLimitClass, RequestHandler>();

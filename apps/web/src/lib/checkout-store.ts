@@ -17,6 +17,8 @@ interface CheckoutState {
   startCheckout: (hold: HoldState, search: SearchParams, selection: SelectedRoom[]) => void;
   ensureIdempotencyKey: () => string;
   resetIdempotencyKey: () => void;
+  /** The server extended the hold (while the guest pays). */
+  setHoldExpiry: (expiresAt: string) => void;
   clearHold: () => void;
   clearAll: () => void;
 }
@@ -41,6 +43,7 @@ export const useCheckout = create<CheckoutState>()(
         return key;
       },
       resetIdempotencyKey: () => set({ idempotencyKey: newKey() }),
+      setHoldExpiry: (expiresAt) => set((s) => (s.hold ? { hold: { ...s.hold, expiresAt } } : {})),
       clearHold: () => set({ hold: null, idempotencyKey: null }),
       clearAll: () => set({ hold: null, selection: [], idempotencyKey: null }),
     }),

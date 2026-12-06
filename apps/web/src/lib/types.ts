@@ -11,36 +11,15 @@ export interface PublicBookingSettings {
   holdMinutes: number;
   guestPaymentMethods: GuestPaymentMethod[];
   upiEnabled: boolean;
+  /** Hotel UPI ID that checkout payments go to (null: online booking unavailable). */
+  upi: { vpa: string; payeeName: string } | null;
+  /** "Pay at the hotel" pays this advance by UPI at checkout: `below` up to a `threshold` total, `above` over it (paise). */
+  cashAdvance: { threshold: number; below: number; above: number };
   cancellationPolicy: string;
   allowGuestCancellation: boolean;
-  /** No-show protection rules that shape checkout. */
-  guarantee: {
-    advanceEnabled: boolean;
-    advancePercent: number;
-    minAdvance: number;
-    advanceDueHours: number;
-    payAtHotelOtp: boolean;
-    payAtHotelMaxRooms: number;
-    payAtHotelMaxNights: number;
-  };
-  /** The same rules in plain language. */
-  guaranteePolicy: string[];
   today: string;
   /** NATIVE: this site's checkout. STAYFLEXI_EMBED: booking happens in the hotel's Stayflexi booking engine. */
   engine: { mode: 'NATIVE' } | { mode: 'STAYFLEXI_EMBED'; url: string; display: 'EMBED' | 'NEW_TAB' };
-}
-
-export interface PhoneVerificationStart {
-  verificationId: string;
-  expiresAt: string;
-  resendAfterSeconds: number;
-  devCode?: string;
-}
-
-export interface PhoneVerificationResult {
-  phoneToken: string;
-  expiresAt: string;
-  payAtHotel: { allowed: boolean; reason?: string; message?: string };
 }
 
 export interface PublicSite {

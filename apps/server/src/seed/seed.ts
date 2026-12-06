@@ -273,7 +273,8 @@ async function main() {
   const mine = await make({ checkIn: addDays(today, 21), nights: 2, source: 'WEBSITE', userId: String(guestUser._id), silent: false });
   if (mine) {
     await Booking.updateOne({ _id: mine._id }, { $set: { 'guest.name': guestUser.name, 'guest.email': guestUser.email, 'guest.phone': guestUser.phone } });
-    await submitGuestUpiPayment(String(mine._id), { amount: Math.round(mine.pricing.grandTotal / 200) * 100, reference: `UTR${between(100000000, 999999999)}777` }, { type: 'GUEST', name: guestUser.name, userId: String(guestUser._id) });
+    // Guests pay the full outstanding balance by UPI (never a partial amount).
+    await submitGuestUpiPayment(String(mine._id), { amount: mine.pricing.grandTotal, reference: `UTR${between(100000000, 999999999)}777` }, { type: 'GUEST', name: guestUser.name, userId: String(guestUser._id) });
   }
   const minePast = await make({ checkIn: addDays(today, -40), nights: 2, source: 'WEBSITE', userId: String(guestUser._id) });
   if (minePast) {

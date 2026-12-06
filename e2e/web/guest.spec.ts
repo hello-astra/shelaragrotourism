@@ -9,7 +9,15 @@ async function bookViaApi(request: APIRequestContext, offset: number) {
   const phone = `+91 9${Date.now().toString().slice(-9)}`;
   const res = await request.post(`${E2E.api}/public/bookings`, {
     headers: { 'Idempotency-Key': `e2e-guest-${Date.now()}` },
-    data: { ...stay, holdId: hold._id, holdToken: hold.holdToken, guest: { name: `E2E Lookup ${tag()}`, phone }, paymentMethod: 'UPI' },
+    // Website bookings are paid by UPI first: here the full total.
+    data: {
+      ...stay,
+      holdId: hold._id,
+      holdToken: hold.holdToken,
+      guest: { name: `E2E Lookup ${tag()}`, phone },
+      paymentMethod: 'UPI',
+      payment: { amount: hold.quote.grandTotal, reference: `UTR${Date.now()}` },
+    },
   });
   expect(res.ok(), await res.text()).toBeTruthy();
   return { ref: (await res.json()).booking.ref as string, phone };
@@ -48,7 +56,7 @@ test.describe('website: guest self-service', () => {
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
     await dialog.getByRole('textbox').first().fill('E2E: plans changed');
-    await dialog.getByRole('button', { name: /send request|cancel booking/i }).click();
+    await dialog.getByRole('button', { name: 'Send request' }).click();
     await expect(page.getByText(/cancellation (request|requested)|request received|being reviewed|cancelled/i).first()).toBeVisible();
   });
 

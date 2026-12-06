@@ -18,17 +18,24 @@ test.describe('website: booking journey', () => {
     await page.getByRole('button', { name: /apply/i }).click();
     await expect(page.getByText(/WELCOME10/i).first()).toBeVisible();
 
+    // Pay by UPI: the full total is paid before the room is booked.
     await page.getByLabel(/pay by upi/i).check({ force: true });
     await page.getByRole('checkbox').last().check({ force: true });
+    await page.getByRole('button', { name: /continue to payment/i }).click();
+
+    await expect(page.getByRole('heading', { name: /pay the full amount by upi/i })).toBeVisible();
+    await expect(page.locator('img[alt*="QR" i]').first()).toBeVisible();
+    // No reference, no booking.
+    await page.getByRole('button', { name: /confirm booking/i }).click();
+    await expect(page.getByText(/enter the upi transaction reference/i)).toBeVisible();
+    await expect(page).toHaveURL(/\/book$/);
+
+    await page.getByLabel(/upi reference|utr/i).fill(`UTR${Date.now()}`.slice(0, 15));
     await page.getByRole('button', { name: /confirm booking/i }).click();
 
     await expect(page).toHaveURL(/\/booking\/[A-Z]{2,5}-\d{6}-[A-Z0-9]{5}/);
     const ref = page.url().split('/booking/')[1].split('?')[0];
     await expect(page.getByText(ref).first()).toBeVisible();
-    await expect(page.locator('img[alt*="QR" i], canvas').first()).toBeVisible();
-
-    await page.getByLabel(/upi reference|utr/i).fill(`UTR${Date.now()}`.slice(0, 15));
-    await page.getByRole('button', { name: /submit payment reference/i }).click();
-    await expect(page.getByText(/awaiting verification|being verified|pending verification/i).first()).toBeVisible();
+    await expect(page.getByText(/awaiting verification/i).first()).toBeVisible();
   });
 });

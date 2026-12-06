@@ -27,9 +27,6 @@ import type {
   EnquiryStatus,
   FeedbackStatus,
   FinancePeriodBasis,
-  GuaranteeKind,
-  GuaranteeReleaseReason,
-  GuaranteeSecuredBy,
   GuestPaymentMethod,
   HoldStatus,
   HousekeepingStatus,
@@ -422,40 +419,6 @@ export interface CancellationDTO {
   decisionNote?: string;
 }
 
-/** No-show protection of a website booking (see settings.guarantee). */
-export interface BookingGuaranteeDTO {
-  kind: GuaranteeKind;
-  /** Online payment (paise) that secures the booking; for pay-at-hotel bookings, paying it early also secures it. */
-  advanceAmount: number;
-  phoneVerifiedAt?: ISODateTime;
-  /** The guest must pay the advance / reconfirm by this time, otherwise the booking is released. */
-  deadline?: ISODateTime;
-  /** When the guest is asked to reconfirm (pay-at-hotel bookings made well ahead). */
-  reconfirmFrom?: ISODateTime;
-  reconfirmRequestedAt?: ISODateTime;
-  securedAt?: ISODateTime;
-  securedBy?: GuaranteeSecuredBy;
-  /** Staff asked to keep the room for a late arrival: never released automatically. */
-  holdForArrival?: boolean;
-  holdForArrivalBy?: ActorRef;
-  released?: GuaranteeReleaseReason;
-}
-
-/** What a guest still has to do to keep their booking, computed from the guarantee, payments and settings. */
-export interface GuaranteeStateDTO {
-  kind: GuaranteeKind;
-  /** PAY_ADVANCE: advance not paid yet · AWAIT_VERIFICATION: UPI reference submitted, staff checking · RECONFIRM: guest must confirm now · WAIT_TO_RECONFIRM: confirmation opens later. */
-  action: 'PAY_ADVANCE' | 'AWAIT_VERIFICATION' | 'RECONFIRM' | 'WAIT_TO_RECONFIRM' | null;
-  advanceAmount: number;
-  /** Advance still to pay, after verified and submitted payments. */
-  advanceOutstanding: number;
-  deadline: ISODateTime | null;
-  reconfirmFrom: ISODateTime | null;
-  /** Unpaid pay-at-hotel bookings not checked in by this time on arrival day become no-shows. */
-  arrivalReleaseAt: ISODateTime | null;
-  secured: boolean;
-}
-
 export interface BookingPricingDTO {
   roomCharges: number;
   extraGuestCharges: number;
@@ -488,8 +451,9 @@ export interface BookingDTO {
   noShowFee?: number;
   status: BookingStatus;
   preferredPaymentMethod?: PaymentMethod;
+  /** Website bookings: UPI amount (paise) paid at checkout — the full total, or the advance for "pay at hotel". The booking is confirmed once it is verified. */
+  prepaymentRequired?: number;
   finance: BookingFinanceDTO;
-  guarantee?: BookingGuaranteeDTO;
   cancellation?: CancellationDTO;
   specialRequests?: string;
   remarks: RemarkDTO[];
@@ -509,9 +473,6 @@ export interface BookingDTO {
 /** Reduced booking view for guests (no internal remarks, audit or commission). */
 export type GuestBookingDTO = Omit<BookingDTO, 'remarks' | 'otaCommission' | 'legacy' | 'createdBy'> & {
   cancellationPreview?: CancellationPreviewDTO;
-  guaranteeState?: GuaranteeStateDTO | null;
-  /** Plain-language no-show rules shown to the guest. */
-  guaranteePolicy?: string[];
   payments: Pick<PaymentDTO, '_id' | 'type' | 'method' | 'amount' | 'reference' | 'paidAt' | 'status'>[];
   upi?: { vpa: string; payeeName: string } | null;
 };
@@ -688,6 +649,10 @@ export interface SettingsDTO {
     upiVpa: string;
     upiPayeeName: string;
     allowGuestUpiReference: boolean;
+    /** Website "pay at hotel" bookings pay an advance by UPI at checkout: `cashAdvanceBelow` up to this booking total, `cashAdvanceAbove` over it (paise). */
+    cashAdvanceThreshold: number;
+    cashAdvanceBelow: number;
+    cashAdvanceAbove: number;
   };
   finance: {
     periodBasis: FinancePeriodBasis;
@@ -708,28 +673,6 @@ export interface SettingsDTO {
     staffWhatsApp: string[];
     reminderDaysBefore: number;
     reminderHour: number;
-  };
-  /** No-show protection for website bookings. */
-  guarantee: {
-    /** UPI bookings: advance required = max(advancePercent % of the total, minAdvance), capped at the total. Both 0 = no advance. */
-    advancePercent: number;
-    minAdvance: number;
-    /** Hours the guest has to pay the advance (and submit the UPI reference) before the booking is released. */
-    advanceDueHours: number;
-    /** Pay-at-hotel bookings need the mobile number verified by a one-time code. */
-    payAtHotelOtp: boolean;
-    /** Ask pay-at-hotel guests to reconfirm this many hours before check-in time (0 = no reconfirmation). */
-    reconfirmHours: number;
-    /** Unconfirmed pay-at-hotel bookings are released this many hours before check-in time. */
-    reconfirmDeadlineHours: number;
-    /** 'HH:MM' on arrival day after which unpaid pay-at-hotel bookings not checked in become no-shows ('' = off). */
-    arrivalReleaseTime: string;
-    /** Active unpaid pay-at-hotel bookings allowed per mobile number (0 = no limit). */
-    payAtHotelMaxActive: number;
-    payAtHotelMaxRooms: number;
-    payAtHotelMaxNights: number;
-    /** Guests with this many past no-shows must pay the advance online (0 = off). */
-    noShowLimit: number;
   };
   channels: {
     defaultRateAdjustmentPercent: number;
