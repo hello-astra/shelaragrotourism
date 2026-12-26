@@ -118,6 +118,6 @@ request
 * **Redis**: managed Redis 6.2+ (or compatible). Not a system of record — losing it loses only queued work, which the outbox re-drives.
 * **Static front-ends**: built with Vite and served from a CDN/static host; they call the API over HTTPS.
 * **Uploads**: local disk, or Vercel Blob when its credentials are present.
-* **Vercel**: the API can instead run as a function inside the website and admin projects (`src/vercel.ts`), with Vercel Cron in place of the worker; see [09-operations.md](09-operations.md#vercel-website-admin-and-api).
+* **Vercel**: the API can instead run as a function inside the website and admin projects (`src/vercel.ts`), with a scheduler calling `/api/cron` in place of the worker; see [09-operations.md](09-operations.md#vercel-website-admin-and-api).
 
 See [09-operations.md](09-operations.md) for environment variables, backups and monitoring.

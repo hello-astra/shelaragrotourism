@@ -17,7 +17,7 @@ function removeVercelHelpers(req: IncomingMessage, res: ServerResponse): void {
 /**
  * Vercel Function entry: the whole API in one function, imported by apps/web/api and apps/admin/api.
  * Compared with index.ts there is no websocket gateway (the admin polls) and no job timers
- * (Vercel Cron calls /api/cron); the FAQ assistant trains on its first question.
+ * (a scheduler calls /api/cron); the FAQ assistant trains on its first question.
  */
 let booting: Promise<Express> | null = null;
 

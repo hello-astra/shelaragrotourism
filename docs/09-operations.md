@@ -74,20 +74,21 @@ Without a local `mongod`, run `docker compose up -d mongo redis` instead and poi
 
 ### Vercel (website, admin and API)
 
-Two Vercel projects from this repository. Each serves its site and its own copy of the API at `/api` (`apps/web/api`, `apps/admin/api`, both built from `apps/server/src/vercel.ts`), so cookies stay first-party and client IPs are real. Both use the same database and the same variables. Vercel's **Pro** plan is needed: Hobby allows cron jobs only once a day and rejects the every-minute schedule in `apps/web/vercel.json`.
+Two Vercel projects from this repository. Each serves its site and its own copy of the API at `/api` (`apps/web/api`, `apps/admin/api`, both built from `apps/server/src/vercel.ts`), so cookies stay first-party and client IPs are real. Both use the same database and the same variables. Recurring jobs need `GET /api/cron` to be called every minute. Vercel's free Hobby plan only schedules daily jobs, so an outside scheduler (e.g. cron-job.org) calls it. Hobby is limited to personal, non-commercial use: move to **Pro** before taking real bookings. On Pro, Vercel can do the scheduling instead: add `"crons": [{ "path": "/api/cron", "schedule": "* * * * *" }]` to `apps/web/vercel.json`.
 
 1. **MongoDB Atlas:** create a cluster in Mumbai (the functions run in `bom1`) and a database user; the connection string must name the database (`…/hms?…`). Vercel has no fixed outbound IPs, so allow access from `0.0.0.0/0` and use a long random password.
 2. **First administrator:** from a computer with the repository, with the production connection string: `MONGODB_URI=… ADMIN_EMAIL=… ADMIN_PASSWORD=… npm run create-admin`. This also creates the indexes.
 3. **Vercel:** import the repository twice, with root directories `apps/web` and `apps/admin`. Keep the detected build settings; `vercel.json` supplies them.
 4. **Blob:** create a **public** Blob store (Storage tab) and connect it to both projects.
 5. **Variables**, identical in both projects, Production environment: `MONGODB_URI`, `JWT_ACCESS_SECRET`, `ENCRYPTION_KEY`, `CRON_SECRET` (≥ 16 characters), `WEB_URL`, `ADMIN_URL`, and `SMTP_*`. Redeploy both after changing any.
-6. Open `/ready` on both sites, then check in the website project's logs that `/api/cron` returns 200 every minute.
+6. **Scheduler:** on cron-job.org, call `<WEB_URL>/api/cron` every minute with the header `Authorization: Bearer <CRON_SECRET>`, and turn on failure notifications: it disables a job that keeps failing.
+7. Open `/ready` on both sites, then check in the website project's logs that `/api/cron` returns 200 every minute.
 
 What differs from a normal server:
 
 | | Server | Vercel |
 |---|---|---|
-| Recurring jobs | Timers / BullMQ | Vercel Cron calls `GET /api/cron` every minute; each job runs once per period (claimed in `cronRuns`) |
+| Recurring jobs | Timers / BullMQ | An outside scheduler (or Vercel Cron on Pro) calls `GET /api/cron` every minute; each job runs once per period (claimed in `cronRuns`) |
 | Emails, channel pushes | Queue | Run after the response in the same function; anything lost is picked up by the per-minute sweeps |
 | Admin live updates | Websocket | Polling every 20 seconds while the tab is visible |
 | Images | `UPLOAD_DIR` | Vercel Blob |
