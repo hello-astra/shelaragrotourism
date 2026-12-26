@@ -1,14 +1,10 @@
 /**
- * Development seed. Creates a complete, realistic dataset by driving the real
- * services (booking engine, payments, cancellations), so the data exercises the
- * same code paths as production.
- *
- *   npm run seed            # refuses to run on a database that already has bookings
- *   npm run seed -- --reset # drops the database first
+ * Browser-test fixture: drops the `hms_e2e` database and fills it with demo data by driving
+ * the real services (booking engine, payments, cancellations). Started by
+ * e2e/playwright.config.ts; it is not part of the build and refuses any other database.
  */
 import mongoose from 'mongoose';
 import { addDays, type ChannelCode, type DateOnly, type PaymentMethod } from '@hms/shared';
-import { env } from '@/config/env';
 import type { Actor } from '@/core/context';
 import { hashPassword } from '@/core/crypto';
 import { logger } from '@/core/logger';
@@ -57,18 +53,18 @@ function guest() {
   };
 }
 
+const E2E_DATABASE = 'hms_e2e';
+/** Matches ADMIN_USER in e2e/helpers.ts. */
+const DEMO_ADMIN = { email: 'admin@hotel.local', password: 'ChangeMe!2026' };
+
 const ADMIN: Actor = { type: 'USER', name: 'Seed script', permissions: ['*'], isStaff: true };
 
 async function main() {
   await connectMongo();
-  const reset = process.argv.includes('--reset');
-  if (reset) {
-    await mongoose.connection.dropDatabase();
-    logger.warn('database dropped');
-  } else if (await Booking.estimatedDocumentCount()) {
-    logger.error('The database already has bookings. Run with --reset to recreate it.');
-    process.exit(1);
+  if (mongoose.connection.name !== E2E_DATABASE) {
+    throw new Error(`Demo data may only be loaded into "${E2E_DATABASE}", not "${mongoose.connection.name}"`);
   }
+  await mongoose.connection.dropDatabase();
   await syncIndexes();
   await ensureSystemRoles();
   invalidateSettingsCache();
@@ -108,13 +104,13 @@ async function main() {
     },
   ]);
   const users = [
-    { name: 'Hotel Administrator', email: env.SEED_ADMIN_EMAIL, password: env.SEED_ADMIN_PASSWORD, roles: ['ADMIN'] },
+    { name: 'Hotel Administrator', email: DEMO_ADMIN.email, password: DEMO_ADMIN.password, roles: ['ADMIN'] },
     { name: 'Ganesh More', email: 'frontdesk@hotel.local', password: 'FrontDesk!2026', roles: ['RECEPTIONIST'] },
     { name: 'Sunita Bhave', email: 'accounts@hotel.local', password: 'Accounts!2026', roles: ['ACCOUNTANT'] },
     { name: 'Asha Kulkarni', email: 'guest@example.com', password: 'Guest!2026', roles: ['GUEST'], phone: '+91 98220 11223' },
   ];
   for (const u of users) await User.create({ name: u.name, email: u.email, phone: (u as { phone?: string }).phone, passwordHash: await hashPassword(u.password), roles: u.roles });
-  const admin = (await User.findOne({ email: env.SEED_ADMIN_EMAIL }).lean())!;
+  const admin = (await User.findOne({ email: DEMO_ADMIN.email }).lean())!;
   const staff: Actor = { type: 'USER', userId: String(admin._id), name: admin.name, permissions: ['*'], isStaff: true };
   const guestUser = (await User.findOne({ email: 'guest@example.com' }).lean())!;
 
@@ -347,19 +343,6 @@ async function main() {
 
   await drainInlineJobs();
   logger.info({ bookings: created }, 'seed complete');
-  // eslint-disable-next-line no-console
-  console.log(`
-Seed complete: ${created} bookings, ${categories.reduce((s, c) => s + c.roomIds.length, 0)} rooms.
-
-  Admin dashboard   ${env.ADMIN_URL}
-    Administrator   ${env.SEED_ADMIN_EMAIL} / ${env.SEED_ADMIN_PASSWORD}
-    Receptionist    frontdesk@hotel.local / FrontDesk!2026
-    Accountant      accounts@hotel.local / Accounts!2026
-  Guest website     ${env.WEB_URL}
-    Guest account   guest@example.com / Guest!2026
-  API docs          ${env.API_PUBLIC_URL}/api/docs
-  Stayflexi webhook secret (shown once — or rotate it in Channel manager): ${stayflexi.generatedSecret}
-`);
   await disconnectMongo();
   process.exit(0);
 }

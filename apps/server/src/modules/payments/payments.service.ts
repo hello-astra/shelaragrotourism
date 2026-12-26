@@ -1,4 +1,4 @@
-import { Types, type ClientSession, type FilterQuery } from 'mongoose';
+import { Types, type ClientSession, type QueryFilter } from 'mongoose';
 import {
   collectionBucketOf,
   dateInTimeZone,
@@ -245,7 +245,7 @@ export async function changePaymentStatus(paymentId: string, action: StatusActio
       const payment = await Payment.findOneAndUpdate(
         { _id: new Types.ObjectId(paymentId), status: { $in: from } },
         { $set: set, ...(to === 'VERIFIED' ? {} : { $unset: { referenceKey: 1 } }) },
-        { new: true, session },
+        { returnDocument: 'after', session },
       ).lean();
       if (!payment) {
         const exists = await Payment.exists({ _id: paymentId }).session(session);
@@ -303,7 +303,7 @@ export interface PaymentListQuery {
 }
 
 export async function listPayments(query: PaymentListQuery) {
-  const filter: FilterQuery<PaymentDoc> = {};
+  const filter: QueryFilter<PaymentDoc> = {};
   if (query.from || query.to) filter.paidOn = { ...(query.from ? { $gte: query.from } : {}), ...(query.to ? { $lte: query.to } : {}) };
   if (query.status?.length) filter.status = { $in: query.status };
   if (query.method?.length) filter.method = { $in: query.method };

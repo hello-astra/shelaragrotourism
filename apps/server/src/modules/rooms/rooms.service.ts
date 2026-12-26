@@ -67,7 +67,7 @@ export async function updateCategory(id: string, patch: Partial<CategoryInput>, 
   validateCategory(patch, existing as RoomCategoryDoc);
   const update: Record<string, unknown> = { ...patch };
   if (patch.slug !== undefined) update.slug = slugify(patch.slug || patch.name || existing.name);
-  const updated = await RoomCategory.findByIdAndUpdate(id, { $set: update }, { new: true, runValidators: true }).lean().catch(mapDuplicate);
+  const updated = await RoomCategory.findByIdAndUpdate(id, { $set: update }, { returnDocument: 'after', runValidators: true }).lean().catch(mapDuplicate);
   await writeAudit({ actor, action: 'category.updated', entityType: 'RoomCategory', entityId: id, entityRef: existing.name, summary: `Updated category ${existing.name}`, before: existing, after: updated });
   if (patch.basePrice !== undefined || patch.weekendPrice !== undefined) {
     const today = await hotelToday();
@@ -117,7 +117,7 @@ export async function createRoom(input: { number: string; categoryId: string; fl
 export async function updateRoom(id: string, patch: { number?: string; floor?: string; notes?: string; housekeeping?: HousekeepingStatus }, actor: Actor) {
   const before = await Room.findById(id).lean();
   if (!before) throw notFound('Room');
-  const updated = await Room.findByIdAndUpdate(id, { $set: patch }, { new: true, runValidators: true }).lean().catch(mapDuplicate);
+  const updated = await Room.findByIdAndUpdate(id, { $set: patch }, { returnDocument: 'after', runValidators: true }).lean().catch(mapDuplicate);
   if (patch.number && patch.number !== before.number) {
     await Booking.updateMany({ 'rooms.roomId': before._id }, { $set: { 'rooms.$[l].roomNumber': patch.number } }, { arrayFilters: [{ 'l.roomId': before._id }] });
     await RoomBlock.updateMany({ roomId: before._id }, { $set: { roomNumber: patch.number } });
@@ -208,7 +208,7 @@ export async function createBlock(
   const block = await runInTransaction(async (session) => {
     const clashes = await roomConflicts(session, room._id, nights);
     if (clashes.length) {
-      const refs = await Booking.find({ _id: { $in: clashes.filter((c) => c.bookingId).map((c) => c.bookingId) } }, { ref: 1 }, { session }).lean();
+      const refs = await Booking.find({ _id: { $in: clashes.flatMap((c) => (c.bookingId ? [c.bookingId] : [])) } }, { ref: 1 }, { session }).lean();
       throw conflict('ROOM_OCCUPIED', `Room ${room.number} is allocated on ${clashes.map((c) => c.date).join(', ')}`, {
         nights: clashes,
         bookings: refs.map((r) => r.ref),

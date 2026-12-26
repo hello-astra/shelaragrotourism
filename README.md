@@ -22,7 +22,7 @@ Run everything from the repository root:
 npm install                                     # installs every workspace (apps/*, packages/*, e2e)
 cp apps/server/.env.example apps/server/.env    # set JWT_ACCESS_SECRET and ENCRYPTION_KEY (see comments)
 npm run db:start                                # single-node MongoDB replica set on 127.0.0.1:27018 (transactions need one)
-npm run seed:reset                              # drops the dev database; demo data for Shelar Agro Tourism: 6 rooms, ~110 bookings, payments, content
+ADMIN_EMAIL=you@example.com ADMIN_PASSWORD='a-long-password' npm run create-admin   # first administrator (PowerShell: set $env:ADMIN_EMAIL and $env:ADMIN_PASSWORD first)
 npm run dev                                     # API :4000 · admin :5173 · website :5174
 ```
 
@@ -31,16 +31,7 @@ After the first time, `npm run dev` is all you need: it starts the local MongoDB
 Without a local `mongod`: `docker compose up -d mongo redis` and use `MONGODB_URI=mongodb://localhost:27017/hms?directConnection=true` (`npm run dev` then skips the local replica set).
 Without Redis: leave `REDIS_URL` empty. Jobs then run in-process (fine for a single instance).
 
-### Demo accounts (from the seed)
-
-| App | Account | Password | Role |
-|---|---|---|---|
-| Admin `:5173` | admin@hotel.local | ChangeMe!2026 | Administrator (all permissions) |
-| Admin `:5173` | frontdesk@hotel.local | FrontDesk!2026 | Receptionist (custom role) |
-| Admin `:5173` | accounts@hotel.local | Accounts!2026 | Accountant (custom role) |
-| Website `:5174` | guest@example.com | Guest!2026 | Guest with a past stay and an upcoming booking |
-
-Seed photos are Unsplash placeholders; replace them with the hotel's own photography in Admin → Rooms / Website. The seeded UPI ID `shelaragrotourism@example` is deliberately non-routable; set the real one in Admin → Settings → Payments.
+A new installation starts empty. Sign in to the admin and add the rooms and prices (*Rooms*), photos and text (*Website*), and the hotel's UPI ID (*Settings → Payments*): online booking stays closed until a UPI ID is set.
 
 ## Scripts
 
@@ -51,12 +42,11 @@ All commands run from the repository root (npm workspaces).
 | `npm run dev` | Local MongoDB (if not running) + API + admin + website in watch mode |
 | `npm run dev:server` / `dev:admin` / `dev:web` | Just one app |
 | `npm run db:start` / `npm run db:stop` | Start / stop the local replica set |
-| `npm run seed:reset` | Drop and seed the development database (same as `npm run seed -- --reset`, which Windows PowerShell mangles: it strips the bare `--`) |
-| `npm run seed:chatbot` | Add the sample FAQs with FAQ assistant training data (utterances, keywords, quick replies) to an existing database, no reset; `-- --reset-missed` also clears the missed-question log |
+| `npm run create-admin` | Create the first administrator from `ADMIN_EMAIL` / `ADMIN_PASSWORD` (optional `ADMIN_NAME`); refuses once one exists |
 | `npm test` | Server integration tests (in-memory MongoDB replica set) + shared unit tests |
 | `npm run test:e2e` | Browser end-to-end tests: starts an isolated, freshly seeded stack (API :4100, admin :5273, website :5274) and drives both apps in Edge/Chromium. Needs `npm run db:start` |
 | `npm run typecheck` / `npm run build` | Typecheck / build every workspace |
-| `npm run demo:lifecycle` | Walks a booking through its whole lifecycle against the running API and prints each step |
+| `npm run demo:lifecycle` | (local API only; needs `ADMIN_EMAIL` / `ADMIN_PASSWORD`) Walks a booking through its whole lifecycle against the running API and prints each step |
 | `npm run load:contention -- 40` | Fires N simultaneous bookings at a category's last rooms on the running API; checks exactly `rooms` succeed, then cleans up |
 | `npm run docs:api` | Regenerates [docs/03-api.md](docs/03-api.md) from the route registry |
 | `npm run worker` | Dedicated background worker (production: set `RUN_WORKERS_IN_API=false` on the API) |
@@ -65,7 +55,7 @@ All commands run from the repository root (npm workspaces).
 ## Repository layout
 
 ```
-apps/server     Express API, workers, seed, tests (modules: auth, users, rooms, inventory, pricing,
+apps/server     Express API, workers, tests (modules: auth, users, rooms, inventory, pricing,
                 bookings, payments, finance, analytics, content, chatbot, channels, notifications, audit, settings)
 apps/admin      Admin dashboard (React)
 apps/web        Guest website (React)

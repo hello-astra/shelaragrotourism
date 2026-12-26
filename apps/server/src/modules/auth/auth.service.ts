@@ -186,7 +186,7 @@ export async function resetPassword(token: string, password: string): Promise<vo
   const reset = await PasswordReset.findOneAndUpdate(
     { tokenHash: sha256(token), usedAt: null, expiresAt: { $gt: new Date() } },
     { $set: { usedAt: new Date() } },
-    { new: true },
+    { returnDocument: 'after' },
   ).lean();
   if (!reset) throw badRequest('INVALID_RESET_TOKEN', 'This reset link is invalid or has expired');
   const user = await User.findById(reset.userId).lean();
@@ -214,7 +214,7 @@ export async function updateProfile(userId: string, patch: { name?: string; phon
   const user = await User.findByIdAndUpdate(
     userId,
     { $set: { ...(patch.name ? { name: patch.name.trim() } : {}), ...(patch.phone !== undefined ? { phone: patch.phone || undefined } : {}) } },
-    { new: true },
+    { returnDocument: 'after' },
   ).lean();
   if (!user) throw unauthorized();
   return toUserDTO(user);

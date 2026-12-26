@@ -67,7 +67,7 @@ export async function runIdempotent(opts: IdempotencyOptions, run: () => Promise
     const takeover = await IdempotencyKey.findOneAndUpdate(
       { _id: existing._id, status: 'PROCESSING', lockedUntil: { $lt: new Date() } },
       { $set: { lockedUntil: new Date(Date.now() + LOCK_MS) } },
-      { new: true },
+      { returnDocument: 'after' },
     ).lean();
     if (!takeover) throw conflict('IDEMPOTENCY_IN_PROGRESS', 'A request with this Idempotency-Key is being processed');
     recordId = takeover._id;

@@ -65,7 +65,7 @@ export default defineConfig({
   ],
   webServer: [
     {
-      command: 'node --import tsx src/seed/seed.ts --reset && node --import tsx src/index.ts',
+      command: 'node --import tsx test/fixtures/demo/seed.ts && node --import tsx src/index.ts',
       cwd: '../apps/server',
       url: `${E2E.apiOrigin}/health`,
       env: serverEnv,

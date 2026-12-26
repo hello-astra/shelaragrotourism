@@ -248,7 +248,7 @@ async function recordHealth(conn: ChannelConnectionDoc, ok: boolean, error?: str
   const updated = await ChannelConnection.findOneAndUpdate(
     { _id: conn._id },
     { $inc: { 'health.consecutiveFailures': 1 }, $set: { 'health.lastError': error, 'health.lastErrorAt': new Date(), 'lastSync.lastStatus': 'FAILED', 'lastSync.lastError': error } },
-    { new: true },
+    { returnDocument: 'after' },
   ).lean();
   if (updated && updated.health.consecutiveFailures === 3) {
     await notifyStaff('CHANNEL_SYNC_ERROR', `Channel sync failing: ${conn.name}`, `Synchronisation with "${conn.name}" has failed 3 times in a row. Last error: ${error}`, `channel-failing:${conn._id}:${new Date().toISOString().slice(0, 10)}`);
@@ -528,7 +528,7 @@ export async function processReservation(conn: ChannelConnectionDoc, r: Normaliz
     {
       $setOnInsert: { channel: conn.channel, type: r.type, otaReservationId: r.otaReservationId, version: r.version, payload: r, status: 'RECEIVED', receivedAt: new Date() },
     },
-    { upsert: true, new: true },
+    { upsert: true, returnDocument: 'after' },
   ).lean();
   if (event.status === 'PROCESSED' || event.status === 'IGNORED') {
     return { eventId: r.eventId, status: 'DUPLICATE', bookingId: event.bookingId ? String(event.bookingId) : undefined, bookingRef: event.bookingRef };
@@ -537,7 +537,7 @@ export async function processReservation(conn: ChannelConnectionDoc, r: Normaliz
   const claim = await ChannelEvent.findOneAndUpdate(
     { _id: event._id, status: { $in: ['RECEIVED', 'FAILED'] }, attempts: event.attempts },
     { $inc: { attempts: 1 } },
-    { new: true },
+    { returnDocument: 'after' },
   ).lean();
   if (!claim) return { eventId: r.eventId, status: 'DUPLICATE' };
   event = claim;
@@ -720,7 +720,7 @@ export async function runReservationPush(connectionId: string, bookingId: string
   const claim = await ChannelReservationPush.findOneAndUpdate(
     { connectionId: new Types.ObjectId(connectionId), bookingId: new Types.ObjectId(bookingId), $or: [{ lockedUntil: null }, { lockedUntil: { $lt: now } }] },
     { $set: { lockedUntil: new Date(now.getTime() + PUSH_LEASE_MS) } },
-    { new: true },
+    { returnDocument: 'after' },
   ).lean();
   if (!claim) {
     if (!(await ChannelReservationPush.exists({ connectionId, bookingId }))) return { status: 'SKIPPED' };

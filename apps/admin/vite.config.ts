@@ -22,7 +22,6 @@ export default defineConfig({
   },
   preview: { port: 4173 },
   build: {
-    sourcemap: true,
     chunkSizeWarningLimit: 900,
   },
 });

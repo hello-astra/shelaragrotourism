@@ -1,7 +1,7 @@
 import { defineConfig } from 'tsup';
 
 export default defineConfig({
-  entry: ['src/index.ts', 'src/worker.ts', 'src/seed/seed.ts', 'src/seed/seed-chatbot.ts'],
+  entry: ['src/index.ts', 'src/worker.ts', 'src/cli/create-admin.ts'],
   format: ['esm'],
   platform: 'node',
   target: 'node20',

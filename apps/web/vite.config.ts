@@ -22,7 +22,6 @@ export default defineConfig({
   preview: { port: 4174 },
   build: {
     target: 'es2022',
-    sourcemap: true,
     rollupOptions: {
       output: {
         // Long-lived vendor chunks (cache well across deploys); app code stays split per route.

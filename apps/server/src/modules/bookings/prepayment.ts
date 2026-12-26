@@ -34,7 +34,7 @@ export async function confirmIfPrepaid(
     { _id: booking._id, status: 'PENDING' },
     // Status changes bump the edit version so concurrent staff edits are detected.
     { $set: { status: 'CONFIRMED', confirmedAt: new Date() }, $inc: { version: 1 } },
-    { session, new: true },
+    { session, returnDocument: 'after' },
   ).lean();
   if (!updated) return { confirmed: false, notificationIds: [] };
   await writeAudit({

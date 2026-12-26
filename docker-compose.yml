@@ -2,13 +2,15 @@
 #   (connect from the host with mongodb://localhost:27017/hms?directConnection=true)
 # Full single-host stack:            cp deploy/api.env.example deploy/api.env  (fill in secrets)
 #                                    docker compose --profile app up -d --build
+# Ports are published on 127.0.0.1 only: put an HTTPS reverse proxy (Caddy, nginx) in front
+# of web :8080 and admin :8081, and never expose mongo or redis (they have no password).
 name: hms
 
 services:
   mongo:
     image: mongo:8.0
     command: ["--replSet", "rs0", "--bind_ip_all", "--port", "27017"]
-    ports: ["27017:27017"]
+    ports: ["127.0.0.1:27017:27017"]
     volumes: [mongo-data:/data/db]
     healthcheck:
       # Initiates the single-node replica set on first start; transactions need it.
@@ -21,7 +23,7 @@ services:
   redis:
     image: redis:7.4-alpine
     command: ["redis-server", "--appendonly", "yes"]
-    ports: ["6379:6379"]
+    ports: ["127.0.0.1:6379:6379"]
     volumes: [redis-data:/data]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
@@ -40,7 +42,7 @@ services:
       mongo: { condition: service_healthy }
       redis: { condition: service_healthy }
     volumes: [uploads:/app/uploads]
-    ports: ["4000:4000"]
+    ports: ["127.0.0.1:4000:4000"]
     restart: unless-stopped
 
   worker:
@@ -61,14 +63,14 @@ services:
     profiles: ["app"]
     build: { context: ., dockerfile: deploy/spa.Dockerfile, args: { APP: admin } }
     depends_on: [api]
-    ports: ["8081:80"]
+    ports: ["127.0.0.1:8081:80"]
     restart: unless-stopped
 
   web:
     profiles: ["app"]
     build: { context: ., dockerfile: deploy/spa.Dockerfile, args: { APP: web } }
     depends_on: [api]
-    ports: ["8080:80"]
+    ports: ["127.0.0.1:8080:80"]
     restart: unless-stopped
 
 volumes:

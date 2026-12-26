@@ -9,6 +9,9 @@ import 'dotenv/config';
 import { addDays, todayInTimeZone } from '@hms/shared';
 
 const API = `${process.env.API_PUBLIC_URL ?? 'http://localhost:4000'}/api/v1`;
+const ADMIN = { email: process.env.ADMIN_EMAIL ?? '', password: process.env.ADMIN_PASSWORD ?? '' };
+if (!['localhost', '127.0.0.1'].includes(new URL(API).hostname)) throw new Error('This script creates bookings; run it against a local API only.');
+if (!ADMIN.email || !ADMIN.password) throw new Error('Set ADMIN_EMAIL and ADMIN_PASSWORD to a staff account on the local API.');
 const concurrency = Number(process.argv[2] ?? 40);
 
 async function json(res: Response) {
@@ -20,12 +23,12 @@ async function main() {
   const login = await fetch(`${API}/auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email: process.env.SEED_ADMIN_EMAIL ?? 'admin@hotel.local', password: process.env.SEED_ADMIN_PASSWORD ?? 'ChangeMe!2026', audience: 'admin' }),
+    body: JSON.stringify({ ...ADMIN, audience: 'admin' }),
   });
   const token = (await json(login)).accessToken as string;
   const auth = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
 
-  // Far-future dates so the seeded bookings do not interfere.
+  // Far-future dates so existing bookings do not interfere.
   const today = todayInTimeZone('Asia/Kolkata');
   const offset = 300 + Math.floor(Math.random() * 40);
   const checkIn = addDays(today, offset);

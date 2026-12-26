@@ -108,7 +108,7 @@ export interface CreateBookingInput {
   legacy?: BookingDoc['legacy'];
   /** Skip guest/staff notifications (legacy import). */
   silent?: boolean;
-  /** Internal (seed/migration only, never exposed by the API): allow staff bookings older than 30 days. */
+  /** Internal (test fixtures/migration only, never exposed by the API): allow staff bookings older than 30 days. */
   allowPastDates?: boolean;
   /**
    * Website checkout: the UPI payment the guest made before booking (see prepayment.ts). `amount` is what
@@ -940,7 +940,7 @@ export async function addRemark(bookingId: string, text: string, actor: Actor): 
     const booking = await Booking.findByIdAndUpdate(
       bookingId,
       { $push: { remarks: { _id: new Types.ObjectId(), text: trimmed, by: snapshot(actor), at: new Date() } } },
-      { new: true, session },
+      { returnDocument: 'after', session },
     ).lean();
     if (!booking) throw notFound('Booking');
     await writeAudit({ actor, action: 'booking.remark_added', entityType: 'Booking', entityId: bookingId, entityRef: booking.ref, summary: `Remark: ${trimmed.slice(0, 200)}`, session });

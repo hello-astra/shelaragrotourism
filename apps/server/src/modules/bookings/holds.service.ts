@@ -140,7 +140,7 @@ export async function releaseHold(holdId: string, token: string): Promise<void> 
 async function endHold(holdId: Types.ObjectId, status: 'RELEASED' | 'EXPIRED'): Promise<boolean> {
   const ended = await runInTransaction(
     async (session) => {
-      const hold = await InventoryHold.findOneAndUpdate({ _id: holdId, status: 'ACTIVE' }, { $set: { status } }, { session, new: true }).lean();
+      const hold = await InventoryHold.findOneAndUpdate({ _id: holdId, status: 'ACTIVE' }, { $set: { status } }, { session, returnDocument: 'after' }).lean();
       if (!hold) return null;
       await releaseInventory(session, hold.lines, eachNight(hold.checkIn, hold.checkOut), 'held');
       return hold;

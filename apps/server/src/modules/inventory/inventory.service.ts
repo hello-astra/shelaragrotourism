@@ -182,7 +182,8 @@ export async function releaseInventory(session: ClientSession, lines: CategoryQu
     const res = await InventoryDay.updateMany(
       { categoryId, date: { $in: nights } },
       [{ $set: { [field]: { $max: [0, { $subtract: [`$${field}`, quantity] }] } } }],
-      { session },
+      // Mongoose 9 rejects aggregation-pipeline updates unless they are opted into.
+      { session, updatePipeline: true },
     );
     if (res.matchedCount !== nights.length) {
       logger.error({ categoryId: String(categoryId), field, quantity, expected: nights.length, matched: res.matchedCount }, 'inventory release matched fewer nights than expected');

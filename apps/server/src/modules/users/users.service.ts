@@ -1,4 +1,4 @@
-import { Types, type FilterQuery } from 'mongoose';
+import { Types, type QueryFilter } from 'mongoose';
 import { ALL_PERMISSIONS, SYSTEM_ROLES, WILDCARD_PERMISSION, type RoleDTO } from '@hms/shared';
 import type { Actor } from '@/core/context';
 import { hashPassword } from '@/core/crypto';
@@ -13,10 +13,10 @@ import { User, type UserDoc } from './user.model';
 /* ═════════════ Users ═════════════ */
 
 export async function listUsers(q: { q?: string; role?: string; status?: string; staff?: boolean; page: number; pageSize: number }) {
-  const filter: FilterQuery<UserDoc> = {};
+  const filter: QueryFilter<UserDoc> = {};
   if (q.q) filter.$or = [{ name: searchRegex(q.q) }, { email: searchRegex(q.q) }, { phone: searchRegex(q.q) }];
   if (q.role) filter.roles = q.role;
-  if (q.status) filter.status = q.status;
+  if (q.status) filter.status = q.status as UserDoc['status'];
   if (q.staff !== undefined) {
     const staffRoles = (await Role.find({ isStaff: true }, { key: 1 }).lean()).map((r) => r.key);
     filter.roles = q.staff ? { $in: staffRoles } : { $nin: staffRoles };
@@ -62,7 +62,7 @@ export async function updateUser(id: string, patch: { name?: string; phone?: str
   const updated = await User.findByIdAndUpdate(
     id,
     { $set: { ...patch, ...(patch.phone !== undefined ? { phone: patch.phone || undefined } : {}) } },
-    { new: true, runValidators: true },
+    { returnDocument: 'after', runValidators: true },
   ).lean();
   if (patch.status === 'DISABLED' || patch.roles) await revokeAllSessions(id, 'account changed by administrator');
   await writeAudit({ actor, action: 'user.updated', entityType: 'User', entityId: id, entityRef: user.email, summary: `Updated user ${user.email}`, before: { name: user.name, roles: user.roles, status: user.status }, after: { name: updated!.name, roles: updated!.roles, status: updated!.status } });
@@ -122,7 +122,7 @@ export async function updateRole(id: string, patch: { name?: string; description
     validatePermissions(patch.permissions);
     if (patch.permissions.includes(WILDCARD_PERMISSION)) throw badRequest('INVALID_PERMISSION', 'Only the ADMIN role can hold every permission');
   }
-  const updated = await Role.findByIdAndUpdate(id, { $set: patch }, { new: true }).lean();
+  const updated = await Role.findByIdAndUpdate(id, { $set: patch }, { returnDocument: 'after' }).lean();
   invalidateRoleCache();
   await writeAudit({ actor, action: 'role.updated', entityType: 'Role', entityId: id, entityRef: role.key, summary: `Updated role ${role.key}`, before: { permissions: role.permissions, isStaff: role.isStaff }, after: { permissions: updated!.permissions, isStaff: updated!.isStaff } });
   return toRoleDTO(updated!);
@@ -139,7 +139,7 @@ export async function deleteRole(id: string, actor: Actor) {
   await writeAudit({ actor, action: 'role.deleted', entityType: 'Role', entityId: id, entityRef: role.key, summary: `Deleted role ${role.key}` });
 }
 
-/** Creates the system roles if missing (idempotent; run at start-up and by the seed). */
+/** Creates the system roles if missing (idempotent; run at start-up and by create-admin). */
 export async function ensureSystemRoles(): Promise<void> {
   await Role.updateOne(
     { key: SYSTEM_ROLES.ADMIN },

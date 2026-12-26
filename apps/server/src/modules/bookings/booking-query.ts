@@ -1,4 +1,4 @@
-import { Types, type FilterQuery } from 'mongoose';
+import { Types, type QueryFilter } from 'mongoose';
 import { z } from 'zod';
 import {
   BOOKING_PAYMENT_STATUSES,
@@ -33,8 +33,8 @@ export const bookingListQuery = z.object({
 
 export type BookingListQuery = z.infer<typeof bookingListQuery>;
 
-export function buildBookingFilter(q: Omit<BookingListQuery, 'page' | 'pageSize' | 'sort'>): FilterQuery<BookingDoc> {
-  const filter: FilterQuery<BookingDoc> = {};
+export function buildBookingFilter(q: Omit<BookingListQuery, 'page' | 'pageSize' | 'sort'>): QueryFilter<BookingDoc> {
+  const filter: QueryFilter<BookingDoc> = {};
   if (q.q) {
     const rx = searchRegex(q.q);
     filter.$or = [{ ref: rx }, { 'guest.name': rx }, { 'guest.phone': rx }, { 'guest.email': rx }, { 'channelRef.otaReservationId': rx }];
@@ -108,7 +108,7 @@ export async function listBookings(q: BookingListQuery) {
     ]),
   ]);
   return {
-    items: items.map((b) => toStaffBooking(b)),
+    items: items.map((b) => toStaffBooking(b as Parameters<typeof toStaffBooking>[0])),
     total,
     page: q.page,
     pageSize: q.pageSize,

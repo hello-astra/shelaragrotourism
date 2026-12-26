@@ -57,7 +57,7 @@ flowchart LR
 
 ```
 apps/
-  server/            Express + TypeScript API, workers, seed, tests
+  server/            Express + TypeScript API, workers, tests
     src/
       config/        zod-validated environment
       core/          logger, errors, route registry, OpenAPI builder, crypto, dates
@@ -66,7 +66,7 @@ apps/
       jobs/          queue abstraction (BullMQ | inline), job registry
       realtime/      Socket.IO gateway + domain event bus
       modules/       one folder per domain module
-      seed/          development seed data
+      cli/           one-off commands (create-admin)
     test/            Vitest unit + integration tests (in-memory replica set)
   admin/             Admin dashboard SPA
   web/               Guest website SPA

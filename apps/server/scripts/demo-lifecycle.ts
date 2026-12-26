@@ -1,5 +1,5 @@
 /**
- * End-to-end booking lifecycle demonstration against a running API (seeded database).
+ * End-to-end booking lifecycle demonstration against a running API (local only; needs rooms and a UPI ID).
  *   npm run demo:lifecycle      (from the repository root)
  * Every step goes through the public HTTP API exactly as the website and admin apps do.
  */
@@ -8,7 +8,9 @@ import 'dotenv/config';
 import { addDays, formatMoney, monthKey, todayInTimeZone } from '@hms/shared';
 
 const API = `${process.env.API_PUBLIC_URL ?? 'http://localhost:4000'}/api/v1`;
-const ADMIN = { email: process.env.SEED_ADMIN_EMAIL ?? 'admin@hotel.local', password: process.env.SEED_ADMIN_PASSWORD ?? 'ChangeMe!2026' };
+const ADMIN = { email: process.env.ADMIN_EMAIL ?? '', password: process.env.ADMIN_PASSWORD ?? '' };
+if (!['localhost', '127.0.0.1'].includes(new URL(API).hostname)) throw new Error('This script creates bookings; run it against a local API only.');
+if (!ADMIN.email || !ADMIN.password) throw new Error('Set ADMIN_EMAIL and ADMIN_PASSWORD to a staff account on the local API.');
 
 let step = 0;
 const log = (title: string, detail = '') => console.log(`\n${String(++step).padStart(2, '0')}. ${title}${detail ? `\n    ${detail.split('\n').join('\n    ')}` : ''}`);

@@ -1,4 +1,4 @@
-import type { FilterQuery } from 'mongoose';
+import type { QueryFilter } from 'mongoose';
 import { z } from 'zod';
 import { NOTIFICATION_CHANNELS, NOTIFICATION_EVENTS, NOTIFICATION_STATUSES } from '@hms/shared';
 import { defineModule, idParams, pagination, route } from '@/core/http';
@@ -23,7 +23,7 @@ export const notificationRoutes = defineModule({
         ...pagination,
       }),
       handler: async ({ query }) => {
-        const filter: FilterQuery<NotificationDoc> = {};
+        const filter: QueryFilter<NotificationDoc> = {};
         if (query.status) filter.status = query.status;
         if (query.channel) filter.channel = query.channel;
         if (query.event) filter.event = query.event;

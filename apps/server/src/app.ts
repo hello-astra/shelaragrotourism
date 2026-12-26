@@ -63,11 +63,13 @@ export function createApp(): Express {
     express.static(path.resolve(env.UPLOAD_DIR), { maxAge: '30d', immutable: true, index: false, dotfiles: 'deny', fallthrough: false }),
   );
 
-  const openapi = buildOpenApi(apiModules);
-  app.get('/api/docs/openapi.json', (_req, res) => {
-    res.json(openapi);
-  });
-  app.use('/api/docs', swaggerUi.serve, swaggerUi.setup(openapi, { customSiteTitle: 'HMS API', swaggerOptions: { persistAuthorization: true } }));
+  if (env.API_DOCS_ENABLED) {
+    const openapi = buildOpenApi(apiModules);
+    app.get('/api/docs/openapi.json', (_req, res) => {
+      res.json(openapi);
+    });
+    app.use('/api/docs', swaggerUi.serve, swaggerUi.setup(openapi, { customSiteTitle: 'HMS API', swaggerOptions: { persistAuthorization: true } }));
+  }
 
   app.use('/api/v1', buildApiRouter(apiModules));
   app.use(notFoundHandler);

@@ -1,4 +1,4 @@
-import type { FilterQuery } from 'mongoose';
+import type { QueryFilter } from 'mongoose';
 import { z } from 'zod';
 import { dateOnly, defineModule, pagination, route } from '@/core/http';
 import { searchRegex } from '@/core/strings';
@@ -24,7 +24,7 @@ export const auditRoutes = defineModule({
         ...pagination,
       }),
       handler: async ({ query }) => {
-        const filter: FilterQuery<AuditDoc> = {};
+        const filter: QueryFilter<AuditDoc> = {};
         if (query.entityType) filter.entityType = query.entityType;
         if (query.entityId) filter.entityId = query.entityId;
         if (query.action) filter.action = { $regex: `^${query.action.replace(/[^a-z_.]/gi, '')}` };

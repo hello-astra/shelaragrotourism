@@ -30,7 +30,7 @@ async function main() {
     void materialiseInventoryHorizon().catch((err) => logger.error({ err }, 'inventory horizon failed'));
   }
 
-  server.listen(env.PORT, () => logger.info({ port: env.PORT, docs: `${env.API_PUBLIC_URL}/api/docs` }, 'api listening'));
+  server.listen(env.PORT, () => logger.info({ port: env.PORT, docs: env.API_DOCS_ENABLED ? `${env.API_PUBLIC_URL}/api/docs` : undefined }, 'api listening'));
 
   let stopping = false;
   const shutdown = async (signal: string) => {

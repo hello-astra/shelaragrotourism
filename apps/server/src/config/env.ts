@@ -59,11 +59,24 @@ const schema = z.object({
   WHATSAPP_API_VERSION: z.string().default('v21.0'),
   WHATSAPP_TEMPLATE_LANGUAGE: z.string().default('en'),
 
-  SEED_ADMIN_EMAIL: z.string().email().default('admin@hotel.local'),
-  SEED_ADMIN_PASSWORD: z.string().min(10).default('ChangeMe!2026'),
+  /** Interactive API documentation at /api/docs. Off in production unless enabled. */
+  API_DOCS_ENABLED: bool(process.env.NODE_ENV !== 'production'),
 });
 
 export type Env = z.infer<typeof schema>;
+
+/** Settings that are fine in development but unsafe or broken on a live server. */
+export function productionIssues(env: Env, mongoConfigured: boolean): string[] {
+  const issues: string[] = [];
+  if (!env.COOKIE_SECURE) issues.push('COOKIE_SECURE: must be true (refresh cookies would be sent over plain HTTP)');
+  for (const key of ['API_PUBLIC_URL', 'WEB_URL', 'ADMIN_URL'] as const) {
+    if (!env[key].startsWith('https://')) issues.push(`${key}: must be the public https:// URL`);
+  }
+  if (!mongoConfigured) issues.push('MONGODB_URI: must be set');
+  if (env.JWT_ACCESS_SECRET.startsWith('change-me')) issues.push('JWT_ACCESS_SECRET: still the example value');
+  if (/^(.)\1+$/.test(env.ENCRYPTION_KEY)) issues.push('ENCRYPTION_KEY: still the example value');
+  return issues;
+}
 
 function load(): Env {
   const parsed = schema.safeParse(process.env);
@@ -74,10 +87,15 @@ function load(): Env {
     process.exit(1);
   }
   const env = parsed.data;
-  if (env.CORS_ORIGINS.length === 0) env.CORS_ORIGINS = [env.WEB_URL, env.ADMIN_URL];
-  if (env.NODE_ENV === 'production' && !env.COOKIE_SECURE) {
-    // eslint-disable-next-line no-console
-    console.warn('COOKIE_SECURE is false in production — refresh cookies will be sent over plain HTTP.');
+  // Browsers send origins without a path, so "https://example.com/" must match "https://example.com".
+  if (env.CORS_ORIGINS.length === 0) env.CORS_ORIGINS = [env.WEB_URL, env.ADMIN_URL].map((url) => new URL(url).origin);
+  if (env.NODE_ENV === 'production') {
+    const issues = productionIssues(env, Boolean(process.env.MONGODB_URI));
+    if (issues.length) {
+      // eslint-disable-next-line no-console
+      console.error(`Unsafe production configuration:\n${issues.map((i) => `  - ${i}`).join('\n')}`);
+      process.exit(1);
+    }
   }
   return env;
 }

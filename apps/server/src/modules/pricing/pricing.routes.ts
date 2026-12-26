@@ -129,7 +129,7 @@ export const pricingRoutes = defineModule({
       handler: async ({ params, body, user }) => {
         const before = await RateRule.findById(params.id).lean();
         if (!before) throw notFound('Rate rule');
-        const rule = await RateRule.findByIdAndUpdate(params.id, { $set: body }, { new: true }).lean();
+        const rule = await RateRule.findByIdAndUpdate(params.id, { $set: body }, { returnDocument: 'after' }).lean();
         await audited(user, 'pricing.rule_updated', 'RateRule', params.id, rule!.name, `Updated rule "${rule!.name}"`, before, rule);
         await announceRateChange([...before.categoryIds, ...rule!.categoryIds], before.startDate ?? rule!.startDate, rule!.endDate ?? before.endDate);
         return rule;
@@ -161,7 +161,7 @@ export const pricingRoutes = defineModule({
         const { RoomCategory } = await import('@/modules/rooms/rooms.models');
         const before = await RoomCategory.findById(params.id, { name: 1, basePrice: 1, weekendPrice: 1, extraAdultPrice: 1, extraChildPrice: 1 }).lean();
         if (!before) throw notFound('Room category');
-        const updated = await RoomCategory.findByIdAndUpdate(params.id, { $set: body }, { new: true }).lean();
+        const updated = await RoomCategory.findByIdAndUpdate(params.id, { $set: body }, { returnDocument: 'after' }).lean();
         await audited(user, 'pricing.base_prices_updated', 'RoomCategory', params.id, before.name, `Updated prices of ${before.name}`, before, body);
         await announceRateChange([params.id]);
         return updated;
@@ -198,7 +198,7 @@ export const pricingRoutes = defineModule({
       handler: async ({ params, body, user }) => {
         const before = await Promotion.findById(params.id).lean();
         if (!before) throw notFound('Promotion');
-        const promo = await Promotion.findByIdAndUpdate(params.id, { $set: { ...body, ...(body.slug !== undefined ? { slug: slugify(body.slug || before.name) } : {}) } }, { new: true }).lean();
+        const promo = await Promotion.findByIdAndUpdate(params.id, { $set: { ...body, ...(body.slug !== undefined ? { slug: slugify(body.slug || before.name) } : {}) } }, { returnDocument: 'after' }).lean();
         await audited(user, 'pricing.promotion_updated', 'Promotion', params.id, before.name, `Updated promotion "${before.name}"`, before, promo);
         return promo;
       },
@@ -247,7 +247,7 @@ export const pricingRoutes = defineModule({
       handler: async ({ params, body, user }) => {
         const before = await Coupon.findById(params.id).lean();
         if (!before) throw notFound('Coupon');
-        const coupon = await Coupon.findByIdAndUpdate(params.id, { $set: body }, { new: true }).lean().catch((err) => {
+        const coupon = await Coupon.findByIdAndUpdate(params.id, { $set: body }, { returnDocument: 'after' }).lean().catch((err) => {
           if (isDuplicateKeyError(err, 'code')) throw conflict('DUPLICATE_COUPON', 'A coupon with this code already exists');
           throw err;
         });

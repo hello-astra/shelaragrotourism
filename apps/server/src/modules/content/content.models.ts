@@ -112,7 +112,7 @@ export interface FaqDoc {
 /*
  * The FAQ assistant fields are optional for editors: FAQs added from the admin get an
  * intent derived from their id and are matched on their question until someone adds
- * utterances/keywords (see `npm run seed:chatbot`). FAQs stored before these fields
+ * utterances/keywords. FAQs stored before these fields
  * existed have no intent at all; the partial unique index skips them.
  */
 const faqSchema = new Schema<FaqDoc>(

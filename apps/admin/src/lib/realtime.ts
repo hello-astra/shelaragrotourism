@@ -14,7 +14,8 @@ export function useRealtime(): void {
 
   useEffect(() => {
     if (!token) return;
-    const socket = io({ path: '/socket.io', auth: { token }, transports: ['websocket'], reconnectionDelayMax: 10_000 });
+    // Static hosts may not proxy websockets, so production can point straight at the API.
+    const socket = io(import.meta.env.VITE_SOCKET_URL || '/', { path: '/socket.io', auth: { token }, transports: ['websocket'], reconnectionDelayMax: 10_000 });
     const invalidate = (...keys: string[]) => keys.forEach((k) => void qc.invalidateQueries({ queryKey: [k] }));
 
     socket.on('booking:changed', (event: { bookingId?: string; type?: string; ref?: string }) => {

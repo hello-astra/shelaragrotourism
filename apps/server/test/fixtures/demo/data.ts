@@ -2,17 +2,14 @@ import type { SiteContentDTO } from '@hms/shared';
 import { DEFAULT_SITE_CONTENT } from '@/modules/content/content.defaults';
 
 /*
- * Development seed content for Shelar Agro Tourism and Holiday Homes.
+ * Demo content for the automated tests (never shipped), modelled on Shelar Agro Tourism and Holiday Homes.
  *
  * The hotel's name, story, contact details, highlights and core amenities come from
  * DEFAULT_SITE_CONTENT and are the hotel's own, as is the room mix (four Valley View, two
  * Table Top). Everything else here (room prices, sizes and beds, the extra amenities,
- * policies, FAQ details, journal posts and testimonials) is illustrative: confirm or replace
- * it from Admin before go-live. The testimonials in particular are invented and must be
- * swapped for real guest reviews.
+ * policies, FAQ details, journal posts and testimonials) is invented.
  *
- * Photographs are Unsplash placeholders (free to use under the Unsplash licence);
- * replace them with the hotel's own photography from Admin → Website / Rooms.
+ * Photographs are Unsplash placeholders (free to use under the Unsplash licence).
  */
 
 const u = (id: string, w = 1800) => `https://images.unsplash.com/${id}?auto=format&fit=crop&w=${w}&q=80`;
@@ -168,7 +165,7 @@ export const POSTS = [
   },
 ];
 
-/** Illustrative only: replace with real guest reviews before go-live. */
+/** Invented reviews. */
 export const TESTIMONIALS = [
   { name: 'Ananya & Rohit', location: 'Pune', rating: 5, text: 'We sat on our lanai every evening watching the mist roll over the valley. Peaceful, clean, and the staff made us feel at home. Already planning our next visit.' },
   { name: 'Farah Siddiqui', location: 'Mumbai', rating: 5, text: 'Picking strawberries straight from the farm was the highlight for our kids. Breakfast in the glass-view restaurant is worth the trip on its own.' },
@@ -182,7 +179,6 @@ export const TESTIMONIALS = [
  * Website FAQs. `intent`, `utterances`, `keywords` and `isQuickReply` train the FAQ assistant
  * (chat widget): utterances are other ways guests ask, keywords are single terms worth an
  * answer on their own (text search), and quick replies are offered as one-tap questions.
- * `npm run seed:chatbot` applies this list to an existing database without a reset.
  */
 export const FAQS = [
   {

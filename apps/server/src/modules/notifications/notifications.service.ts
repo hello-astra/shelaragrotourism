@@ -38,7 +38,7 @@ export async function addToOutbox(session: ClientSession | undefined, items: Out
           ...(item.channel === 'IN_APP' ? { sentAt: new Date() } : {}),
         },
       },
-      { upsert: true, new: true, session, projection: { _id: 1 } },
+      { upsert: true, returnDocument: 'after', session, projection: { _id: 1 } },
     ).lean();
     if (res) ids.push(String(res._id));
   }
@@ -119,7 +119,7 @@ export async function dispatchNotification(id: string): Promise<void> {
   const n = await Notification.findOneAndUpdate(
     { _id: new Types.ObjectId(id), status: 'PENDING', sendAfter: { $lte: new Date() } },
     { $inc: { attempts: 1 } },
-    { new: true },
+    { returnDocument: 'after' },
   ).lean();
   if (!n || n.channel === 'IN_APP') return;
   const provider = providers[n.channel];

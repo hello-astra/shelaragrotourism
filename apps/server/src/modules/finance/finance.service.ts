@@ -1,4 +1,4 @@
-import type { FilterQuery } from 'mongoose';
+import type { QueryFilter } from 'mongoose';
 import {
   addDays,
   allocateProportionally,
@@ -96,7 +96,7 @@ export function toRegisterRow(b: RegisterBooking, srNo: number): RegisterRowDTO 
 export async function bookingRegister(query: RegisterQuery): Promise<RegisterResponseDTO> {
   if (query.from > query.to) throw badRequest('INVALID_RANGE', '`from` must not be after `to`');
   const settings = await getSettings();
-  const filter: FilterQuery<BookingDoc> = { checkIn: { $gte: query.from, $lte: query.to } };
+  const filter: QueryFilter<BookingDoc> = { checkIn: { $gte: query.from, $lte: query.to } };
   if (query.status?.length) filter.status = { $in: query.status };
   else if (!query.includeCancelled) filter.status = { $ne: 'CANCELLED' };
   if (query.source?.length) filter.source = { $in: query.source };

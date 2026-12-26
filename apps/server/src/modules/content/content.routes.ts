@@ -242,7 +242,7 @@ export const contentRoutes = defineModule({
         const set: Record<string, unknown> = { ...body };
         if (body.slug !== undefined) set.slug = slugify(body.slug || before.title);
         if (body.status === 'PUBLISHED' && !before.publishedAt) set.publishedAt = new Date();
-        const post = await Post.findByIdAndUpdate(params.id, { $set: set }, { new: true }).lean().catch((err) => {
+        const post = await Post.findByIdAndUpdate(params.id, { $set: set }, { returnDocument: 'after' }).lean().catch((err) => {
           if (isDuplicateKeyError(err, 'slug')) throw conflict('DUPLICATE_SLUG', 'Another post uses this URL slug');
           throw err;
         });
@@ -281,7 +281,7 @@ export const contentRoutes = defineModule({
       permission: 'content:manage',
       params: idParams,
       body: testimonialBody.partial(),
-      handler: async ({ params, body }) => (await Testimonial.findByIdAndUpdate(params.id, { $set: body }, { new: true }).lean()) ?? Promise.reject(notFound('Testimonial')),
+      handler: async ({ params, body }) => (await Testimonial.findByIdAndUpdate(params.id, { $set: body }, { returnDocument: 'after' }).lean()) ?? Promise.reject(notFound('Testimonial')),
     }),
     route({
       method: 'delete',
@@ -304,7 +304,7 @@ export const contentRoutes = defineModule({
       permission: 'content:manage',
       params: idParams,
       body: faqBody.partial(),
-      handler: async ({ params, body }) => (await Faq.findByIdAndUpdate(params.id, { $set: body }, { new: true }).lean()) ?? Promise.reject(notFound('FAQ')),
+      handler: async ({ params, body }) => (await Faq.findByIdAndUpdate(params.id, { $set: body }, { returnDocument: 'after' }).lean()) ?? Promise.reject(notFound('FAQ')),
     }),
     route({
       method: 'delete',
@@ -351,7 +351,7 @@ export const contentRoutes = defineModule({
       permission: 'content:manage',
       params: idParams,
       body: z.object({ status: z.enum(FEEDBACK_STATUSES) }),
-      handler: async ({ params, body }) => (await Feedback.findByIdAndUpdate(params.id, { $set: body }, { new: true }).lean()) ?? Promise.reject(notFound('Feedback')),
+      handler: async ({ params, body }) => (await Feedback.findByIdAndUpdate(params.id, { $set: body }, { returnDocument: 'after' }).lean()) ?? Promise.reject(notFound('Feedback')),
     }),
     route({
       method: 'post',
@@ -394,7 +394,7 @@ export const contentRoutes = defineModule({
       permission: 'content:manage',
       params: idParams,
       body: z.object({ status: z.enum(ENQUIRY_STATUSES).optional(), notes: z.string().trim().max(2000).optional() }),
-      handler: async ({ params, body }) => (await Enquiry.findByIdAndUpdate(params.id, { $set: body }, { new: true }).lean()) ?? Promise.reject(notFound('Enquiry')),
+      handler: async ({ params, body }) => (await Enquiry.findByIdAndUpdate(params.id, { $set: body }, { returnDocument: 'after' }).lean()) ?? Promise.reject(notFound('Enquiry')),
     }),
   ],
 });
@@ -443,7 +443,7 @@ export const mediaRoutes = defineModule({
       anyPermission: ['content:manage', 'rooms:manage'],
       params: idParams,
       body: z.object({ alt: z.string().trim().max(200) }),
-      handler: async ({ params, body }) => (await Media.findByIdAndUpdate(params.id, { $set: body }, { new: true }).lean()) ?? Promise.reject(notFound('Image')),
+      handler: async ({ params, body }) => (await Media.findByIdAndUpdate(params.id, { $set: body }, { returnDocument: 'after' }).lean()) ?? Promise.reject(notFound('Image')),
     }),
     route({
       method: 'delete',
@@ -514,7 +514,7 @@ export const publicContentRoutes = defineModule({
       method: 'get',
       path: '/categories',
       summary: 'Room categories shown on the website',
-      handler: async () => (await RoomCategory.find({ isActive: true }).sort({ sortOrder: 1, name: 1 }).lean()).map(publicCategory),
+      handler: async () => (await RoomCategory.find({ isActive: true }).sort({ sortOrder: 1, name: 1 }).lean()).map((c) => publicCategory({ ...c })),
     }),
     route({
       method: 'get',
@@ -524,7 +524,7 @@ export const publicContentRoutes = defineModule({
       handler: async ({ params }) => {
         const c = await RoomCategory.findOne({ slug: params.slug.toLowerCase(), isActive: true }).lean();
         if (!c) throw notFound('Room category');
-        return publicCategory(c);
+        return publicCategory({ ...c });
       },
     }),
     route({

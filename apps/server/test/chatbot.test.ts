@@ -3,7 +3,7 @@ import type { ChatReplyDTO } from '@hms/shared';
 import { initBot } from '@/modules/chatbot/bot-engine.service';
 import { MissedQuery } from '@/modules/chatbot/missed-query.model';
 import { Faq } from '@/modules/content/content.models';
-import { FAQS } from '@/seed/data';
+import { FAQS } from './fixtures/demo/data';
 import { api, staffToken } from './helpers';
 
 const ask = async (message: string): Promise<ChatReplyDTO> => (await api().post('/api/v1/chat/ask').send({ message }).expect(200)).body;

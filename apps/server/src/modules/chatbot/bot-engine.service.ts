@@ -24,7 +24,7 @@ import { MissedQuery } from './missed-query.model';
  *
  * The model is trained in memory at startup (initBot) and retrained when FAQs change:
  * immediately for writes made by this process (faq.changed event → scheduleRetrain), and
- * within FRESHNESS_CHECK_MS for writes made elsewhere (seed script, another API instance).
+ * within FRESHNESS_CHECK_MS for writes made elsewhere (another API instance).
  */
 
 /*

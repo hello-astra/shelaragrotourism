@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import sharp from 'sharp';
+import sharp, { type Metadata } from 'sharp';
 import type { Actor } from '@/core/context';
 import { badRequest, conflict, notFound } from '@/core/errors';
 import { writeAudit } from '@/modules/audit/audit.service';
@@ -15,7 +15,7 @@ const ALLOWED_FORMATS = new Set(['jpeg', 'png', 'webp', 'avif', 'tiff', 'heif'])
  * and stores a large and a thumbnail variant.
  */
 export async function storeImage(file: { buffer: Buffer; originalname: string; size: number }, actor: Actor, alt?: string) {
-  let meta: sharp.Metadata;
+  let meta: Metadata;
   try {
     meta = await sharp(file.buffer, { limitInputPixels: 60_000_000 }).metadata();
   } catch {
