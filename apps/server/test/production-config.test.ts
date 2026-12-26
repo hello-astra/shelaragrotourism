@@ -25,6 +25,12 @@ describe('production configuration', () => {
     expect(issues[0]).toContain(key);
   });
 
+  it('requires the cron secret and an image store on Vercel', () => {
+    const issues = productionIssues({ ...live, SERVERLESS: true }, true);
+    expect(issues.map((i) => i.split(':')[0])).toEqual(['CRON_SECRET', 'BLOB_READ_WRITE_TOKEN']);
+    expect(productionIssues({ ...live, SERVERLESS: true, CRON_SECRET: 'x'.repeat(32), BLOB_STORE_ID: 'store' }, true)).toEqual([]);
+  });
+
   it('requires MONGODB_URI to be set explicitly', () => {
     expect(productionIssues(live, false)[0]).toContain('MONGODB_URI');
   });

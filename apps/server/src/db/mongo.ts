@@ -7,7 +7,9 @@ mongoose.set('strictQuery', true);
 
 export async function connectMongo(uri = env.MONGODB_URI): Promise<typeof mongoose> {
   const conn = await mongoose.connect(uri, {
-    maxPoolSize: 50,
+    maxPoolSize: env.SERVERLESS ? 10 : 50,
+    // Serverless: indexes are created once per deployment (jobs/cron.ts), not on every cold start.
+    ...(env.SERVERLESS ? { autoIndex: false, autoCreate: false, maxIdleTimeMS: 10_000 } : {}),
     serverSelectionTimeoutMS: 10_000,
     retryWrites: true,
   });

@@ -3,9 +3,9 @@ import path from 'node:path';
 import { env } from '@/config/env';
 
 /**
- * Object storage abstraction. Local disk in development and single-server
- * deployments; an S3-compatible implementation can replace it without touching
- * callers (keys are relative paths, URLs are returned by the store).
+ * Object storage abstraction. Vercel Blob when its credentials are present,
+ * otherwise local disk (development and single-server deployments). Keys are
+ * relative paths; URLs are returned by the store.
  */
 export interface ObjectStore {
   put(key: string, data: Buffer, contentType: string): Promise<string>;
@@ -33,4 +33,18 @@ class LocalDiskStore implements ObjectStore {
   }
 }
 
-export const objectStore: ObjectStore = new LocalDiskStore();
+class VercelBlobStore implements ObjectStore {
+  async put(key: string, data: Buffer, contentType: string): Promise<string> {
+    const { put } = await import('@vercel/blob');
+    // Keys are random and never reused, so the images can be cached for a year.
+    const blob = await put(`uploads/${key}`, data, { access: 'public', contentType, addRandomSuffix: false, cacheControlMaxAge: 365 * 86_400 });
+    return blob.url;
+  }
+
+  async remove(key: string): Promise<void> {
+    const { del } = await import('@vercel/blob');
+    await del(`uploads/${key}`);
+  }
+}
+
+export const objectStore: ObjectStore = env.BLOB_READ_WRITE_TOKEN || env.BLOB_STORE_ID ? new VercelBlobStore() : new LocalDiskStore();

@@ -19,6 +19,8 @@
   "dependencies": {
     "@hms/shared": "*",
     "@socket.io/redis-adapter": "^8.3.0",
+    "@vercel/blob": "^3.0.1",
+    "@vercel/functions": "^4.0.8",
     "bullmq": "^5.81.6",
     "compression": "^1.7.5",
     "cookie-parser": "^1.4.7",

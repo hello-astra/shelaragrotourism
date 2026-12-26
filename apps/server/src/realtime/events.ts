@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import type { BookingStatus, DateOnly } from '@hms/shared';
+import { track } from '@/core/background';
 import { logger } from '@/core/logger';
 
 /**
@@ -22,19 +23,24 @@ const emitter = new EventEmitter();
 emitter.setMaxListeners(50);
 
 export function publish(event: DomainEvent): void {
-  setImmediate(() => {
-    try {
-      emitter.emit(event.type, event);
-      emitter.emit('*', event);
-    } catch (err) {
-      logger.error({ err, event: event.type }, 'event subscriber failed');
-    }
-  });
+  track(
+    new Promise<void>((resolve) => {
+      setImmediate(() => {
+        try {
+          emitter.emit(event.type, event);
+          emitter.emit('*', event);
+        } catch (err) {
+          logger.error({ err, event: event.type }, 'event subscriber failed');
+        }
+        resolve();
+      });
+    }),
+  );
 }
 
 export function subscribe<T extends DomainEvent['type']>(type: T, listener: (event: EventOf<T>) => void | Promise<void>): void {
   emitter.on(type, (event: EventOf<T>) => {
-    Promise.resolve(listener(event)).catch((err) => logger.error({ err, event: type }, 'event subscriber failed'));
+    track(Promise.resolve(listener(event)).catch((err) => logger.error({ err, event: type }, 'event subscriber failed')));
   });
 }
 

@@ -1,5 +1,6 @@
 import { Queue, Worker, type JobsOptions } from 'bullmq';
 import { queueDriver } from '@/config/env';
+import { track } from '@/core/background';
 import { logger } from '@/core/logger';
 import { createRedisConnection } from '@/db/redis';
 
@@ -87,17 +88,22 @@ function runInline(queue: QueueName, name: string, data: unknown, opts: EnqueueO
   const start = () => {
     const p = execute().finally(() => inlinePending.delete(p));
     inlinePending.add(p);
+    return p;
   };
 
   const schedule = () => {
     if (opts.delayMs && opts.delayMs > 0) {
-      const timer = setTimeout(() => {
-        inlineTimers.delete(timer);
-        start();
-      }, opts.delayMs);
-      inlineTimers.add(timer);
+      track(
+        new Promise<void>((resolve) => {
+          const timer = setTimeout(() => {
+            inlineTimers.delete(timer);
+            void start().then(resolve);
+          }, opts.delayMs);
+          inlineTimers.add(timer);
+        }),
+      );
     } else {
-      setImmediate(start);
+      track(new Promise<void>((resolve) => setImmediate(() => void start().then(resolve))));
     }
   };
 
@@ -149,6 +155,13 @@ export interface RecurringJob {
   name: string;
   everyMs: number;
   data?: unknown;
+}
+
+/** Runs a job's handler now, in this process. */
+export async function runJob(job: RecurringJob): Promise<void> {
+  const handler = handlers.get(key(job.queue, job.name));
+  if (!handler) throw new Error(`No handler for ${job.queue}:${job.name}`);
+  await handler(job.data ?? {});
 }
 
 let inlineIntervals: NodeJS.Timeout[] = [];

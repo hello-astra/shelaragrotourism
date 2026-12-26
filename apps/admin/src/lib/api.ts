@@ -109,7 +109,7 @@ async function send(path: string, opts: RequestOptions, allowRefresh: boolean): 
 async function toError(res: Response): Promise<ApiError> {
   const data = (await res.json().catch(() => null)) as { error?: { code?: string; message?: string; details?: unknown; requestId?: string } } | null;
   const e = data?.error;
-  return new ApiError(res.status, e?.code ?? `HTTP_${res.status}`, e?.message ?? `Request failed (${res.status})`, e?.details, e?.requestId);
+  return new ApiError(res.status, e?.code ?? `HTTP_${res.status}`, e?.message ?? (res.status === 413 ? 'The file is too large' : `Request failed (${res.status})`), e?.details, e?.requestId);
 }
 
 export async function api<T = unknown>(path: string, opts: RequestOptions = {}): Promise<T> {

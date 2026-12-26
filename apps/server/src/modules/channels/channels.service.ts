@@ -814,6 +814,30 @@ registerJobHandler<{ connectionId: string; bookingId: string }>('channels', 'res
   await runReservationPush(data.connectionId, data.bookingId);
 });
 
+/** Pushes left waiting this long lost their queued job (restart, or a serverless instance that stopped). */
+const STRANDED_AFTER_MS = 3 * 60_000;
+
+/** Re-queues pending channel work whose job was lost. Claims in the job handlers prevent double sends. */
+export async function sweepChannelQueue(): Promise<number> {
+  const before = new Date(Date.now() - STRANDED_AFTER_MS);
+  const [ari, reservations] = await Promise.all([
+    ChannelAriQueue.find({ updatedAt: { $lt: before } }, { connectionId: 1 }).limit(50).lean(),
+    ChannelReservationPush.find({ status: 'PENDING', updatedAt: { $lt: before } }, { connectionId: 1, bookingId: 1 }).limit(50).lean(),
+  ]);
+  // Completed BullMQ jobs keep their id for a day, so ids are per minute.
+  const run = Math.floor(Date.now() / 60_000);
+  for (const q of ari) await enqueue('channels', 'ari-push', { connectionId: String(q.connectionId) }, { jobId: `ari:${q.connectionId}:sweep:${run}`, attempts: 1 });
+  for (const p of reservations) {
+    await enqueue('channels', 'reservation-push', { connectionId: String(p.connectionId), bookingId: String(p.bookingId) }, { jobId: `resv:${p.connectionId}:${p.bookingId}:sweep:${run}`, attempts: 1 });
+  }
+  return ari.length + reservations.length;
+}
+
+registerJobHandler('channels', 'channel-sweep', async () => {
+  const n = await sweepChannelQueue();
+  if (n) logger.info({ requeued: n }, 'picked up stranded channel pushes');
+});
+
 /** Staff retry from the dashboard: sends now and reports the outcome. */
 export async function retryReservationPush(pushId: string): Promise<ChannelReservationPushDTO> {
   const push = await ChannelReservationPush.findById(pushId).lean();

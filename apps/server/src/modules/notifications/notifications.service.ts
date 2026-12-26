@@ -114,11 +114,13 @@ export async function dispatchSoon(ids: string[]): Promise<void> {
 }
 
 const MAX_ATTEMPTS = 5;
+/** While a message is being sent it is not due, so the sweep (or another instance) can't send it twice. */
+const SEND_LEASE_MS = 2 * 60_000;
 
 export async function dispatchNotification(id: string): Promise<void> {
   const n = await Notification.findOneAndUpdate(
     { _id: new Types.ObjectId(id), status: 'PENDING', sendAfter: { $lte: new Date() } },
-    { $inc: { attempts: 1 } },
+    { $inc: { attempts: 1 }, $set: { sendAfter: new Date(Date.now() + SEND_LEASE_MS) } },
     { returnDocument: 'after' },
   ).lean();
   if (!n || n.channel === 'IN_APP') return;

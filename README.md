@@ -122,5 +122,5 @@ For faster iteration on specs, start that stack yourself and run with `E2E_REUSE
 * **Email and WhatsApp delivery.** These need `SMTP_*` / `WHATSAPP_*` configuration (and approved WhatsApp templates). Until then, messages are stored in the outbox as `SKIPPED` and staff alerts appear in-app.
 * **Docker.** The images and compose file are written but have not been built here.
 * **Front-end tests.** Both apps have browser E2E coverage of their main write flows, but no component-level unit tests.
-* **Live updates.** The website refreshes availability on focus and every 60 seconds; the admin dashboard uses websockets.
-* **Uploads and error tracking.** Uploads are stored on local disk; an S3-compatible store is a documented swap. An error tracker (e.g. Sentry) is not wired in.
+* **Live updates.** The website refreshes availability on focus and every 60 seconds; the admin dashboard uses websockets, or polls every 20 seconds on Vercel.
+* **Uploads and error tracking.** Uploads are stored on local disk, or in Vercel Blob when it is connected. An error tracker (e.g. Sentry) is not wired in.

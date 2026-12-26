@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 
 interface ImportMetaEnv {
-  /** API origin for live updates, e.g. https://api.example.com. Empty = same origin. */
-  readonly VITE_SOCKET_URL?: string;
+  /** How the admin gets live updates; set in vite.config.ts. */
+  readonly VITE_REALTIME: 'socket' | 'poll';
 }

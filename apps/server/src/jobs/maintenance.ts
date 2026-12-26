@@ -72,4 +72,5 @@ export const MAINTENANCE_JOBS: RecurringJob[] = [
   { queue: 'maintenance', name: 'checkin-reminders', everyMs: 3600_000 },
   { queue: 'maintenance', name: 'inventory-check', everyMs: 24 * 3600_000 },
   { queue: 'notifications', name: 'sweep', everyMs: 60_000 },
+  { queue: 'channels', name: 'channel-sweep', everyMs: 60_000 },
 ];

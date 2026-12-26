@@ -11,6 +11,10 @@ export default defineConfig({
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
   },
+  define: {
+    // The API on Vercel has no websocket gateway, so the admin polls there instead.
+    'import.meta.env.VITE_REALTIME': JSON.stringify(process.env.VITE_REALTIME ?? (process.env.VERCEL ? 'poll' : 'socket')),
+  },
   server: {
     port: 5173,
     strictPort: true,

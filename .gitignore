@@ -15,4 +15,8 @@ apps/server/exports/
 
 # Local test artefacts
 apps/server/.test-uploads/
+apps/server/.e2e-uploads/
 deploy/api.env
+
+# Vercel CLI
+.vercel/

@@ -31,12 +31,15 @@ Recurring jobs are registered as BullMQ job schedulers, so running several worke
 | `ENCRYPTION_KEY` | ✔ | | 64 hex chars; AES-256-GCM key for channel credentials. **Back it up** — losing it makes stored credentials unreadable |
 | `PASSWORD_HASH_COST` | | `15` | scrypt cost exponent |
 | `UPLOAD_DIR`, `MAX_UPLOAD_MB` | | `uploads`, `8` | Local image store |
+| `BLOB_READ_WRITE_TOKEN` / `BLOB_STORE_ID` | Vercel ✔ | | Set by Vercel when a Blob store is connected; images then go there instead of `UPLOAD_DIR` |
+| `CRON_SECRET` | Vercel ✔ | | ≥ 16 chars; bearer token for `GET /api/cron`. The endpoint is off when unset |
+| `SERVERLESS` | | `false` | Set by the Vercel function entries, not by hand |
 | `LOG_LEVEL`, `LOG_PRETTY` | | `info`, `false` | JSON logs in production |
 | `SMTP_*` | optional | | Email notifications (skipped and marked `SKIPPED` until set) |
 | `WHATSAPP_*` | optional | | WhatsApp Cloud API; requires approved templates named `hms_<event>` |
 | `API_DOCS_ENABLED` | | on in dev, off in production | Serves the API reference at `/api/docs` |
 
-With `NODE_ENV=production` the server refuses to start if `COOKIE_SECURE` is not `true`, a public URL is not `https://`, `MONGODB_URI` is unset, or a secret still has its example value.
+With `NODE_ENV=production` the server refuses to start if `COOKIE_SECURE` is not `true`, a public URL is not `https://`, `MONGODB_URI` is unset, or a secret still has its example value. On Vercel it also requires `CRON_SECRET` and a Blob store.
 
 Generate secrets with `openssl rand -base64 48` (JWT) and `openssl rand -hex 32` (encryption key). Keep them in a secret manager, never in the repository.
 
@@ -66,18 +69,30 @@ Without a local `mongod`, run `docker compose up -d mongo redis` instead and poi
 * **MongoDB**: managed replica set (e.g. MongoDB Atlas M10+, three nodes) with continuous backups / point-in-time restore. Transactions require a replica set; never run production on a standalone `mongod`.
 * **Redis**: managed Redis 6.2+ with persistence (AOF). Redis is not the system of record — notifications live in the MongoDB outbox and the notification sweep re-queues anything lost, and ARI pushes can always be re-sent from the channel dashboard.
 * **API**: 2+ containers behind a TLS-terminating load balancer; `TRUST_PROXY=1`, `COOKIE_SECURE=true`. Socket.IO uses the Redis adapter, so sticky sessions are not required when clients use the websocket transport.
-* **Uploads**: mount a persistent volume at `UPLOAD_DIR`, or replace `LocalDiskStore` (`modules/content/storage.ts`) with an S3-compatible implementation.
+* **Uploads**: mount a persistent volume at `UPLOAD_DIR`, or connect Vercel Blob (`modules/content/storage.ts`).
 * **Static SPAs**: build with `npm run build -w @hms/admin` and `npm run build -w @hms/web` and serve from a CDN, with `/api`, `/uploads` and `/socket.io` routed to the API.
 
-### Render (API) + Vercel (website, admin)
+### Vercel (website, admin and API)
 
-1. **MongoDB Atlas:** create a cluster near the API and a database user; the connection string must name the database (`…/hms?…`).
-2. **Render:** New → Blueprint, pick this repository (`render.yaml`) and fill in the prompted variables.
-3. If Render gives the service a hostname other than `shelar-api.onrender.com`, change it in `apps/web/vercel.json` and `apps/admin/vercel.json`.
-4. **Vercel:** import the repository twice, with root directories `apps/web` and `apps/admin`. On the admin project set `VITE_SOCKET_URL` to the API's `https://` origin (live updates connect to it directly).
-5. Set `WEB_URL` and `ADMIN_URL` on Render to the final domains.
-6. In the Render shell, create the first administrator: `ADMIN_EMAIL=… ADMIN_PASSWORD=… node apps/server/dist/cli/create-admin.js`.
-7. Sign in and check that the audit log shows your own IP address. If not, adjust `TRUST_PROXY`: a wrong value makes unrelated visitors share rate limits.
+Two Vercel projects from this repository. Each serves its site and its own copy of the API at `/api` (`apps/web/api`, `apps/admin/api`, both built from `apps/server/src/vercel.ts`), so cookies stay first-party and client IPs are real. Both use the same database and the same variables. Vercel's **Pro** plan is needed: Hobby allows cron jobs only once a day and rejects the every-minute schedule in `apps/web/vercel.json`.
+
+1. **MongoDB Atlas:** create a cluster in Mumbai (the functions run in `bom1`) and a database user; the connection string must name the database (`…/hms?…`). Vercel has no fixed outbound IPs, so allow access from `0.0.0.0/0` and use a long random password.
+2. **First administrator:** from a computer with the repository, with the production connection string: `MONGODB_URI=… ADMIN_EMAIL=… ADMIN_PASSWORD=… npm run create-admin`. This also creates the indexes.
+3. **Vercel:** import the repository twice, with root directories `apps/web` and `apps/admin`. Keep the detected build settings; `vercel.json` supplies them.
+4. **Blob:** create a **public** Blob store (Storage tab) and connect it to both projects.
+5. **Variables**, identical in both projects, Production environment: `MONGODB_URI`, `JWT_ACCESS_SECRET`, `ENCRYPTION_KEY`, `CRON_SECRET` (≥ 16 characters), `WEB_URL`, `ADMIN_URL`, and `SMTP_*`. Redeploy both after changing any.
+6. Open `/ready` on both sites, then check in the website project's logs that `/api/cron` returns 200 every minute.
+
+What differs from a normal server:
+
+| | Server | Vercel |
+|---|---|---|
+| Recurring jobs | Timers / BullMQ | Vercel Cron calls `GET /api/cron` every minute; each job runs once per period (claimed in `cronRuns`) |
+| Emails, channel pushes | Queue | Run after the response in the same function; anything lost is picked up by the per-minute sweeps |
+| Admin live updates | Websocket | Polling every 20 seconds while the tab is visible |
+| Images | `UPLOAD_DIR` | Vercel Blob |
+| Rate limits | Redis, or memory on one instance | Per function instance unless `REDIS_URL` is set (e.g. Upstash from the Vercel Marketplace); recommended for strict login limits |
+| Request size | `MAX_UPLOAD_MB` | 4.5 MB; the admin scales larger photos down first |
 
 ### Single server (Docker Compose)
 

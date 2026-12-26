@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import type { MediaDTO } from '@hms/shared';
 import { api } from '@/lib/api';
 import { errorMessage } from '@/lib/query';
+import { shrinkImage } from '@/lib/shrink-image';
 import { Button } from './ui';
 
 /** Uploads one or more images to the media library and returns the stored media records. */
@@ -16,8 +17,8 @@ export function ImageUploadButton({ onUploaded, multiple = true, label = 'Upload
     const done: MediaDTO[] = [];
     for (const file of Array.from(files)) {
       const fd = new FormData();
-      fd.append('file', file);
       try {
+        fd.append('file', await shrinkImage(file), file.name);
         done.push(await api<MediaDTO>('/admin/media', { method: 'POST', body: fd }));
       } catch (err) {
         toast.error(`${file.name}: ${errorMessage(err)}`);
