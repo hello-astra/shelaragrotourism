@@ -34,7 +34,7 @@ function PriceDayButton(props: DayButtonProps) {
       <span className="flex flex-col items-center leading-none">
         <span>{children}</span>
         {!modifiers.disabled && !modifiers.outside && info && (
-          <span className={cn('mt-1 text-[0.6rem] font-medium', soldOut ? 'text-danger' : modifiers.selected ? '' : 'text-ink-muted')}>{soldOut ? 'Full' : compact(info.rate)}</span>
+          <span className={cn('mt-1 text-[0.6rem] font-medium', soldOut ? 'text-danger' : modifiers.selected ? '' : 'text-ink-muted')}>{info.onSale === false ? 'Not open' : soldOut ? 'Full' : compact(info.rate)}</span>
         )}
       </span>
     </DayButton>
@@ -160,9 +160,10 @@ export default function RoomDetailPage() {
     }
   };
 
-  const restrictions = option?.restrictions.filter((r) => !r.startsWith('ONLY_')) ?? [];
+  const restrictions = option?.restrictions.filter((r) => !r.startsWith('ONLY_') && !(r === 'SOLD_OUT' && option.restrictions.includes('NO_ROOMS'))) ?? [];
   const enough = option ? option.available >= (effectiveSearch?.rooms ?? 1) : false;
   const nights = search ? diffDays(search.checkIn, search.checkOut) : 0;
+  const notOnSale = !!calendar.data?.length && calendar.data.every((d) => d.onSale === false);
   const soldOutDates = (calendar.data ?? []).filter((d) => d.available === 0 || d.stopSell).map((d) => toLocalDate(d.date));
   const paragraphs = room.description.split(/\n{2,}/).filter(Boolean);
 
@@ -288,7 +289,7 @@ export default function RoomDetailPage() {
                 />
               </RatesContext.Provider>
               <p className="mt-2 min-h-5 text-sm text-ink-muted" aria-live="polite">
-                {calendarMessage ?? (calendar.isFetching ? 'Updating prices…' : '')}
+                {calendarMessage ?? (calendar.isFetching ? 'Updating prices…' : notOnSale ? 'This room is not open for online booking yet. Please contact us to check your dates.' : '')}
               </p>
             </div>
           </Reveal>

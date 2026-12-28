@@ -276,7 +276,7 @@ export default function Rooms() {
                   </div>
                 ),
               },
-              { key: 'rooms', header: 'Rooms', align: 'right', cell: (c) => <span className="tabular">{c.activeRoomCount ?? 0} active / {c.roomCount ?? 0}</span> },
+              { key: 'rooms', header: 'Rooms', align: 'right', cell: (c) => (c.isActive && !c.activeRoomCount ? <Badge tone="amber">No rooms in service: guests can’t book</Badge> : <span className="tabular">{c.activeRoomCount ?? 0} active / {c.roomCount ?? 0}</span>) },
               { key: 'occ', header: 'Occupancy', cell: (c) => `Base ${c.baseOccupancy} · max ${c.maxOccupancy} (${c.maxAdults}A, ${c.maxChildren}C)` },
               { key: 'price', header: 'Weekday / weekend', align: 'right', cell: (c) => <span className="tabular">{money(c.basePrice)} / {c.weekendPrice != null ? money(c.weekendPrice) : '—'}</span> },
               { key: 'status', header: 'Website', cell: (c) => (c.isActive ? <Badge tone="emerald">Bookable</Badge> : <Badge>Hidden</Badge>) },

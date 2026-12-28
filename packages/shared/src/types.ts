@@ -781,16 +781,18 @@ export interface FaqDTO {
 
 /* ───────── FAQ assistant (website chat widget) ───────── */
 
-/** Which matching layer produced the reply: local NLP, MongoDB text search, fuzzy search, or the logged fallback. */
-export type ChatReplySource = 'nlp' | 'text' | 'fuzzy' | 'fallback';
+/** Which layer produced the reply: an FAQ (local NLP, MongoDB text search, fuzzy search), the website's own data, or the logged fallback. */
+export type ChatReplySource = 'nlp' | 'text' | 'fuzzy' | 'site' | 'fallback';
 
 export interface ChatReplyDTO {
   reply: string;
   source: ChatReplySource;
   /** Related questions (after an answer) or quick replies (after the fallback), ready to send back as-is. */
   suggestions: string[];
-  /** Intent of the matched FAQ; absent on the fallback. */
+  /** Intent of the matched FAQ or website topic; absent on the fallback. */
   intent?: string;
+  /** Page of the website that goes with the answer. */
+  link?: { label: string; to: string };
 }
 
 export interface ChatWelcomeDTO {

@@ -88,15 +88,10 @@ test.describe('website: guest self-service', () => {
   });
 
   test('content pages show the hotel’s published content', async ({ page }) => {
-    await page.goto('/blog');
-    await page.getByRole('link', { name: /slow weekend/i }).first().click();
-    await expect(page.getByRole('heading', { name: 'Day one' })).toBeVisible();
-    await expect(page.getByRole('img', { name: /morning mist rolling over the valley/i })).toBeVisible();
-    await expect(page.getByText('Mist over the valley')).toBeVisible();
     await page.goto('/faq');
     await page.getByText('What are the check-in and check-out times?').click(); // native <details> disclosure
     await expect(page.getByText(/check-in is from 1:00 pm/i)).toBeVisible();
-    await page.goto('/offers');
+    await page.goto('/');
     await expect(page.getByRole('heading', { name: /book direct/i }).first()).toBeVisible();
   });
 });

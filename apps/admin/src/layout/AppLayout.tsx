@@ -1,9 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeftRight, Bell, ChevronDown, Hotel, KeyRound, LogOut, Menu, Search, X } from 'lucide-react';
+import { ArrowLeftRight, Bell, ChevronDown, KeyRound, LogOut, Menu, Search, X } from 'lucide-react';
 import { Suspense, useEffect, useState, type FormEvent } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { toast } from 'sonner';
 import type { AuthResponse, ChannelConnectionDTO, NotificationDTO, SettingsDTO } from '@hms/shared';
+import { Brand } from '@/components/Brand';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { Modal, Popover } from '@/components/overlay';
 import { Button, cn, Field, Input, Loading, Spinner, StatusDot } from '@/components/ui';
@@ -52,18 +53,9 @@ function ChannelManagerStatus({ onNavigate }: { onNavigate?: () => void }) {
 
 function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const canAny = useCanAny();
-  const hotelName = useQuery({ queryKey: ['settings'], queryFn: () => api<SettingsDTO>('/admin/settings'), staleTime: 5 * 60_000 }).data?.hotel.name;
   return (
     <nav className="flex h-full flex-col border-r border-slate-200/80 bg-white" aria-label="Main">
-      <div className="flex h-16 shrink-0 items-center gap-3 px-5">
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-sm shadow-indigo-600/30">
-          <Hotel className="h-[18px] w-[18px]" />
-        </span>
-        <span className="min-w-0">
-          <span className="block truncate text-sm font-semibold leading-5 text-slate-900">{hotelName ?? 'Hotel admin'}</span>
-          <span className="block text-xs leading-4 text-slate-500">Management console</span>
-        </span>
-      </div>
+      <Brand className="h-16 shrink-0 px-4" />
       <div className="flex-1 space-y-6 overflow-y-auto px-3 pb-4 pt-2 scrollbar-thin">
         {NAV.map((group) => {
           const items = group.items.filter((i) => canAny(i.perms));

@@ -2,6 +2,7 @@ import { Facebook, Instagram, Mail, MapPin, MessageCircle, Phone, Twitter, Youtu
 import { Link } from 'react-router';
 import { to12h } from '@/lib/format';
 import { useSite } from '@/lib/queries';
+import { Brand } from './Brand';
 
 export function Footer() {
   const { data } = useSite();
@@ -21,8 +22,7 @@ export function Footer() {
     <footer className="bg-forest text-ivory/80 no-print">
       <div className="container-page grid gap-12 py-16 md:grid-cols-2 lg:grid-cols-[1.4fr_1fr_1fr_1fr]">
         <div>
-          <p className="font-display text-3xl text-ivory">{content.brand.hotelName}</p>
-          {content.brand.tagline && <p className="eyebrow mt-2 text-brass-light">{content.brand.tagline}</p>}
+          <Brand light />
           {content.footer.about && <p className="mt-5 max-w-sm text-sm leading-relaxed">{content.footer.about}</p>}
           {social.length > 0 && (
             <ul className="mt-6 flex gap-3">
@@ -76,8 +76,6 @@ export function Footer() {
           <ul className="space-y-3 text-sm">
             {[
               ['/rooms', 'Our rooms'],
-              ['/offers', 'Offers'],
-              ['/blog', 'Journal'],
               ['/faq', 'Questions'],
               ['/contact', 'Contact'],
               ['/feedback', 'Share feedback'],

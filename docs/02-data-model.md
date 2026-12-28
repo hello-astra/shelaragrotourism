@@ -136,4 +136,4 @@ Indexes: `bookingId`, `(paidOn, status)`, `(status, createdAt)`.
 
 **`faqs`** also carry the FAQ assistant's training data: `intent` (stable label, e.g. `stay.check-in-out`; FAQs added from the admin get `faq.<id>`), `utterances[]` (other ways guests ask), `keywords[]`, `isQuickReply`. Indexes: unique `intent` (partial, so FAQs stored before these fields existed are skipped) and a weighted text index `faq_text` over `keywords` (3), `question` (2) and `utterances` (1). Any FAQ write publishes `faq.changed`, which retrains the assistant.
 
-**`chatMissedQueries`** — questions the FAQ assistant could not answer: `query` (normalised: lower-case, single-spaced, unique), `count`, `lastAsked`, `createdAt`. Reviewed through `GET /chat/missed-queries`.
+**`chatMissedQueries`** — questions neither the FAQs nor the website's data could answer: `query` (normalised: lower-case, single-spaced, unique), `count`, `lastAsked`, `createdAt`. Reviewed through `GET /chat/missed-queries`.

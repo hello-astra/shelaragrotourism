@@ -4,17 +4,19 @@ import type { ChatReplyDTO, ChatReplySource, ChatWelcomeDTO } from '@hms/shared'
 import { isDuplicateKeyError } from '@/core/errors';
 import { logger } from '@/core/logger';
 import { Faq, type FaqDoc } from '@/modules/content/content.models';
-import { getSettings } from '@/modules/settings/settings.service';
 import { MissedQuery } from './missed-query.model';
+import { answerFromSite, howToReachStaff, loadSiteFacts, siteQuickQuestions } from './site-answers';
 
 /*
  * FAQ assistant for the guest website: deterministic, no LLM. A question falls through
- * four layers and the first confident one answers:
+ * five layers and the first confident one answers:
  *
  *   1. Local NLP     node-nlp intent classifier trained on each FAQ's question + utterances
  *   2. Text search   MongoDB $text over question / utterances / keywords (weighted index)
  *   3. Fuzzy search  Fuse.js over the same phrases, for typos
- *   4. Fallback      the question is logged in MissedQuery and quick replies are offered
+ *   4. Website data  the address, prices, rooms, policies… the site already shows (site-answers.ts),
+ *                    so common questions are answered before anyone has written an FAQ
+ *   5. Fallback      the question is logged in MissedQuery, with the hotel's number and quick replies
  *
  * Layers 1 and 2 must also pass a coverage check: the FAQ's own wording has to account for
  * at least half of the meaningful words in the question. Trained on a few phrases per FAQ,
@@ -48,15 +50,23 @@ const FUZZY_MIN_LENGTH_RATIO = 0.5;
 const LOCALE = 'en';
 const RELATED_LIMIT = 2;
 const QUICK_REPLY_LIMIT = 4;
+/** The greeting has room for a few more, to show what can be asked. */
+const WELCOME_LIMIT = 6;
 /** NLP runner-up intents below this score are noise, not "related". */
 const RELATED_NLP_MIN_SCORE = 0.1;
 const FRESHNESS_CHECK_MS = 60_000;
 const RETRAIN_DEBOUNCE_MS = 500;
 
-const FALLBACK_REPLY =
-  "Sorry, I don't have an answer to that yet. I've passed your question on to our team so we can add it. In the meantime, one of these may help, or you can contact us directly.";
+const fallbackReply = (reachStaff: string) => `Sorry, I don't have an answer to that yet. Please ${reachStaff} and our team will help you. You can also try one of these questions.`;
 /** For messages with no meaningful words ("hi", "ok", "thanks"): nothing to log or answer. */
 const NO_QUESTION_REPLY = 'I can answer questions about your stay. Pick one below, or type your own question.';
+/** Words that go with a thank-you or a greeting without asking anything ("thanks so much for the help"). */
+const CHATTER = new Set('much lot help nice great cool fine perfect super team everyone day friend'.split(' '));
+const SMALL_TALK: [RegExp, string][] = [
+  [/\b(thanks?|thank you|thx|dhanyavaa?d|shukriya)\b/i, "You're welcome! Is there anything else you'd like to know about your stay?"],
+  [/\b(bye|goodbye|good night|see you)\b/i, 'Goodbye! We hope to welcome you soon.'],
+  [/\b(hi+|hello+|hey+|namaste|namaskar|good (?:morning|afternoon|evening))\b/i, 'Hello! I can answer questions about your stay. Pick one below, or type your own.'],
+];
 
 /** Function words and chat filler: they don't tell one FAQ from another. Matched before stemming. */
 const STOPWORDS = new Set(
@@ -66,7 +76,8 @@ const STOPWORDS = new Set(
     'his how i if in into is isn it its itself just ll m me might more most must my myself no nor not now of off on once only or ' +
     'other our ours out over own please pls re s same shall she should so some something such t than that the their theirs them ' +
     'then there these they this those through to too under until up us ve very was we were what when where which while who whom ' +
-    'why will with won would you your yours yourself hi hello hey thanks thank ok okay yes yeah tell know want need like'
+    'why will with won would you your yours yourself hi hii hello hey thanks thank thx ok okay yes yeah tell know want need like ' +
+    'please sir madam bye goodbye namaste namaskar dhanyavad dhanyawad shukriya good morning afternoon evening'
   ).split(' '),
 );
 
@@ -369,34 +380,45 @@ async function logMissedQuery(text: string): Promise<void> {
   }
 }
 
-/** Layer 4: log the question for the team and offer quick replies. */
-async function fallback(text: string): Promise<ChatReplyDTO> {
-  const isQuestion = contentWords(text).length > 0;
-  if (isQuestion) await logMissedQuery(text);
-  return { reply: isQuestion ? FALLBACK_REPLY : NO_QUESTION_REPLY, source: 'fallback', suggestions: await getQuickReplies() };
+/**
+ * Layers 4 and 5: the website's own data, else the fallback. A question about something the website
+ * says nothing on is logged too, even when another part of it was answered, so staff can add an FAQ.
+ */
+async function matchSiteOrFallback(text: string): Promise<ChatReplyDTO> {
+  const words = contentWords(text);
+  const smallTalk = words.every((w) => CHATTER.has(w)) && SMALL_TALK.find(([pattern]) => pattern.test(text))?.[1];
+  if (smallTalk || !words.length) return { reply: smallTalk || NO_QUESTION_REPLY, source: 'fallback', suggestions: await getQuickReplies() };
+  const facts = await loadSiteFacts();
+  const site = answerFromSite(text, facts);
+  if (!site || site.missing.length) await logMissedQuery(text);
+  if (!site) return { reply: fallbackReply(howToReachStaff(facts)), source: 'fallback', suggestions: await getQuickReplies() };
+  if (!site.answered.length) return { reply: site.reply, source: 'fallback', suggestions: site.suggestions };
+  return { reply: site.reply, source: 'site', suggestions: site.suggestions, intent: site.answered[0], ...(site.link ? { link: site.link } : {}) };
 }
 
 export async function getBotResponse(message: string): Promise<ChatReplyDTO> {
   const text = message.replace(/\s+/g, ' ').trim();
   await ensureFresh();
   const s = state;
-  return (await matchNlp(s, text)) ?? (await matchText(s, text)) ?? matchFuzzy(s, text) ?? (await fallback(text));
+  return (await matchNlp(s, text)) ?? (await matchText(s, text)) ?? matchFuzzy(s, text) ?? (await matchSiteOrFallback(text));
 }
 
 /* ───────── Quick replies & greeting ───────── */
 
-/** Published FAQs flagged as quick replies, in display order. */
+/** Published FAQs flagged as quick replies, in display order, topped up with questions the website's own data answers. */
 export async function getQuickReplies(limit = QUICK_REPLY_LIMIT): Promise<string[]> {
   const sort = { sortOrder: 1, _id: 1 } as const;
   let rows = await Faq.find({ isPublished: true, isQuickReply: true }, { question: 1 }).sort(sort).limit(limit).lean();
   // Until an editor flags some, offer the first published FAQs so the widget always has something to tap.
   if (!rows.length) rows = await Faq.find({ isPublished: true }, { question: 1 }).sort(sort).limit(limit).lean();
-  return rows.map((r) => r.question);
+  const questions = rows.map((r) => r.question);
+  if (questions.length >= limit) return questions;
+  return [...questions, ...siteQuickQuestions(await loadSiteFacts(), limit - questions.length, questions)];
 }
 
 export async function getWelcome(): Promise<ChatWelcomeDTO> {
-  const [settings, suggestions] = await Promise.all([getSettings(), getQuickReplies()]);
-  const hotel = settings.hotel?.name?.trim();
+  const [{ content }, suggestions] = await Promise.all([loadSiteFacts(), getQuickReplies(WELCOME_LIMIT)]);
+  const hotel = content.brand.hotelName.trim();
   return {
     greeting: `Hello! I can answer common questions about staying${hotel ? ` at ${hotel}` : ' with us'}. Type a question, or pick one below.`,
     suggestions,

@@ -72,6 +72,7 @@ export function defaultSearch(today: DateOnly): SearchParams {
 
 export function restrictionMessage(code: string): string {
   if (code === 'SOLD_OUT') return 'Sold out for these dates';
+  if (code === 'NO_ROOMS') return 'Not open for online booking yet';
   if (code === 'STOP_SELL') return 'Not available for these dates';
   if (code === 'CLOSED_TO_ARRIVAL') return 'Arrivals are not possible on this date';
   if (code === 'CLOSED_TO_DEPARTURE') return 'Departures are not possible on this date';

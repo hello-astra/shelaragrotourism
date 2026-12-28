@@ -1,14 +1,21 @@
 import type { ChatReplyDTO, ChatReplySource } from '@hms/shared';
-import { MessageCircle, SendHorizontal, X } from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
-import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { ChevronDown, MessageCircle, SendHorizontal, X } from 'lucide-react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { Link } from 'react-router';
+import { BrandName } from '@/components/layout/Brand';
 import { api, errorMessage } from '@/lib/api';
 import { cn } from '@/lib/format';
 import { useChatWelcome, useSite } from '@/lib/queries';
 
 /** Matches the API's limit for POST /chat/ask. */
 const MAX_LENGTH = 300;
+/** Space kept above the question when it is moved to the top of the conversation. */
+const QUESTION_GAP = 12;
+const EASE = [0.22, 1, 0.36, 1] as const;
+
+/** How long the typing dots show before an answer (ms), a little longer for longer answers. Answers often arrive in a few milliseconds, which reads as a jump. */
+const typingTime = (answer: string) => Math.min(800 + answer.length * 2, 1300);
 
 interface ChatMessage {
   id: number;
@@ -16,12 +23,13 @@ interface ChatMessage {
   text: string;
   suggestions?: string[];
   source?: ChatReplySource;
+  link?: ChatReplyDTO['link'];
   error?: boolean;
 }
 
 /**
- * Floating FAQ assistant for the guest website. Answers come from the hotel's FAQs via
- * POST /chat/ask (deterministic matching on the server, no LLM). The greeting and quick
+ * Floating FAQ assistant for the guest website. Answers come from the hotel's FAQs and website
+ * data via POST /chat/ask (deterministic matching on the server, no LLM). The greeting and quick
  * replies load the first time the panel opens; the conversation survives page changes
  * because the widget lives in the layout.
  */
@@ -30,6 +38,10 @@ export function FaqChatbot() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [pending, setPending] = useState(false);
+  const [moreBelow, setMoreBelow] = useState(false);
+  /** Newest message already shown when the panel was last closed; those don't animate again on reopening. */
+  const [seenId, setSeenId] = useState(-1);
+  const reducedMotion = useReducedMotion();
   const welcome = useChatWelcome(open);
   const { data: site } = useSite();
 
@@ -41,6 +53,7 @@ export function FaqChatbot() {
   const panelRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const logRef = useRef<HTMLDivElement>(null);
+  const questionRef = useRef<HTMLDivElement>(null);
 
   // The greeting is derived rather than stored, so it appears as soon as it loads and never twice.
   const greeting: ChatMessage | null = welcome.data
@@ -50,19 +63,30 @@ export function FaqChatbot() {
       : null;
   const thread = greeting ? [greeting, ...messages] : messages;
   const lastBotId = [...thread].reverse().find((m) => m.role === 'bot')?.id;
+  const lastQuestionId = messages.filter((m) => m.role === 'user').at(-1)?.id;
   const typing = pending || (open && welcome.isPending);
 
-  // Keep the newest message in view.
+  const updateMoreBelow = useCallback(() => {
+    const log = logRef.current;
+    if (log) setMoreBelow(log.scrollHeight - log.scrollTop - log.clientHeight > 24);
+  }, []);
+
+  // Bring the latest question to the top so its answer is read from the start. Jumping to the end
+  // would hide the beginning of a long answer; a short one still ends up at the bottom, as the
+  // browser stops scrolling there. The greeting alone stays where it is.
   useEffect(() => {
     const log = logRef.current;
-    if (log) log.scrollTo({ top: log.scrollHeight, behavior: 'smooth' });
-  }, [thread.length, typing, open]);
+    const question = questionRef.current;
+    if (log && question) log.scrollTo({ top: question.offsetTop - log.offsetTop - QUESTION_GAP, behavior: reducedMotion ? 'auto' : 'smooth' });
+    updateMoreBelow();
+  }, [thread.length, typing, open, reducedMotion, updateMoreBelow]);
 
   // On open, focus the input on larger screens; on phones focus the panel so the keyboard doesn't cover the quick replies.
   useEffect(() => {
     if (!open) return;
     const wide = window.matchMedia('(min-width: 640px)').matches;
     (wide ? inputRef.current : panelRef.current)?.focus({ preventScroll: true });
+    return () => setSeenId(nextId.current - 1);
   }, [open]);
 
   const close = () => {
@@ -78,15 +102,20 @@ export function FaqChatbot() {
     setInput('');
     append({ role: 'user', text });
     setPending(true);
+    const askedAt = Date.now();
+    let answer: Omit<ChatMessage, 'id'>;
     try {
       const res = await api<ChatReplyDTO>('/chat/ask', { method: 'POST', body: { message: text }, auth: false });
-      append({ role: 'bot', text: res.reply, suggestions: res.suggestions, source: res.source });
+      answer = { role: 'bot', text: res.reply, suggestions: res.suggestions, source: res.source, link: res.link };
     } catch (err) {
       // Offer the same question back as a one-tap retry.
-      append({ role: 'bot', text: errorMessage(err), suggestions: [text], error: true });
-    } finally {
-      setPending(false);
+      answer = { role: 'bot', text: errorMessage(err), suggestions: [text], error: true };
     }
+    // Time spent waiting for the server counts, so a slow answer is never held back further.
+    const remaining = reducedMotion ? 0 : typingTime(answer.text) - (Date.now() - askedAt);
+    if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining));
+    append(answer);
+    setPending(false);
   }
 
   const onSubmit = (e: FormEvent) => {
@@ -124,7 +153,7 @@ export function FaqChatbot() {
               <div>
                 <p className="eyebrow text-brass-light">Guest help</p>
                 <h2 id={titleId} className="mt-1 text-2xl text-ivory">
-                  {site?.content.brand.hotelName ?? 'Ask us'}
+                  {site ? <BrandName name={site.content.brand.hotelName} className="text-[2.25rem] leading-none tracking-normal" /> : 'Ask us'}
                 </h2>
                 <p className="mt-0.5 text-xs text-ivory/70">Instant answers to common questions</p>
               </div>
@@ -133,9 +162,16 @@ export function FaqChatbot() {
               </button>
             </header>
 
-            <div ref={logRef} role="log" aria-live="polite" aria-relevant="additions" className="flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-5">
+            <div ref={logRef} role="log" aria-live="polite" aria-relevant="additions" onScroll={updateMoreBelow} className="flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-5">
               {thread.map((m) => (
-                <div key={m.id} className={cn('flex flex-col gap-2', m.role === 'user' ? 'items-end' : 'items-start')}>
+                <motion.div
+                  key={m.id}
+                  ref={m.id === lastQuestionId ? questionRef : undefined}
+                  className={cn('flex flex-col gap-2', m.role === 'user' ? 'origin-bottom-right items-end' : 'origin-top-left items-start')}
+                  initial={!reducedMotion && m.id > seenId ? { opacity: 0, y: 10, scale: 0.96 } : false}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  transition={{ duration: m.role === 'user' ? 0.3 : 0.45, ease: EASE }}
+                >
                   <p className="sr-only">{m.role === 'user' ? 'You said:' : 'Assistant:'}</p>
                   <div
                     className={cn(
@@ -145,16 +181,21 @@ export function FaqChatbot() {
                     )}
                   >
                     {m.text}
-                    {m.source === 'fallback' && (
-                      <Link to="/contact" onClick={() => setOpen(false)} className="mt-2 block text-[0.8rem] font-semibold text-brass-dark underline underline-offset-4">
-                        Contact the hotel
+                    {(m.link || m.source === 'fallback') && (
+                      <Link to={m.link?.to ?? '/contact'} onClick={() => setOpen(false)} className="mt-2 block text-[0.8rem] font-semibold text-brass-dark underline underline-offset-4">
+                        {m.link?.label ?? 'Contact the hotel'}
                       </Link>
                     )}
                   </div>
                   {m.id === lastBotId && !typing && !!m.suggestions?.length && (
                     <ul className="flex max-w-[92%] flex-wrap gap-2" aria-label={m.error ? 'Retry' : 'Suggested questions'}>
-                      {m.suggestions.map((s) => (
-                        <li key={s}>
+                      {m.suggestions.map((s, i) => (
+                        <motion.li
+                          key={s}
+                          initial={!reducedMotion && m.id > seenId ? { opacity: 0, y: 8 } : false}
+                          animate={{ opacity: 1, y: 0 }}
+                          transition={{ duration: 0.3, delay: 0.3 + i * 0.07, ease: EASE }}
+                        >
                           <button
                             type="button"
                             onClick={() => void send(s)}
@@ -162,25 +203,40 @@ export function FaqChatbot() {
                           >
                             {m.error ? 'Try again' : s}
                           </button>
-                        </li>
+                        </motion.li>
                       ))}
                     </ul>
                   )}
-                </div>
+                </motion.div>
               ))}
               {typing && (
-                <div className="flex items-start" role="status">
+                <motion.div
+                  className="flex items-start"
+                  role="status"
+                  initial={reducedMotion ? false : { opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.25, delay: 0.15, ease: EASE }}
+                >
                   <span className="sr-only">The assistant is typing</span>
                   <span className="flex items-center gap-1.5 border border-sand bg-white px-4 py-3.5" aria-hidden="true">
                     {[0, 150, 300].map((delay) => (
                       <span key={delay} className="h-1.5 w-1.5 animate-bounce rounded-full bg-ink-muted" style={{ animationDelay: `${delay}ms` }} />
                     ))}
                   </span>
-                </div>
+                </motion.div>
               )}
             </div>
 
-            <form onSubmit={onSubmit} className="border-t border-sand bg-ivory p-3">
+            <form onSubmit={onSubmit} className="relative border-t border-sand bg-ivory p-3">
+              {moreBelow && (
+                <button
+                  type="button"
+                  onClick={() => logRef.current?.scrollBy({ top: logRef.current.clientHeight * 0.8, behavior: reducedMotion ? 'auto' : 'smooth' })}
+                  className="absolute bottom-full left-1/2 mb-3 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-sand bg-white px-3 py-1.5 text-[0.75rem] font-semibold text-ink shadow-[var(--shadow-soft)] transition-colors hover:border-brass"
+                >
+                  More below <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              )}
               <div className="flex gap-2">
                 <label htmlFor={inputId} className="sr-only">
                   Your question
@@ -206,9 +262,9 @@ export function FaqChatbot() {
                 </button>
               </div>
               <p className="mt-2 text-[0.7rem] text-ink-muted">
-                Automated answers from our{' '}
-                <Link to="/faq" onClick={() => setOpen(false)} className="underline underline-offset-2 hover:text-ink">
-                  FAQ
+                Automated answers. For anything else,{' '}
+                <Link to="/contact" onClick={() => setOpen(false)} className="underline underline-offset-2 hover:text-ink">
+                  contact us
                 </Link>
                 .
               </p>

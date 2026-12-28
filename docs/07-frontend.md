@@ -14,15 +14,15 @@ Two independent Vite + React 19 + TypeScript + Tailwind CSS v4 applications. Ser
 | `/find-booking` | Look up a booking with reference + email/phone | public |
 | `/account/bookings`, `/account/bookings/:id` | Booking history | guest login |
 | `/login`, `/register`, `/forgot-password`, `/reset-password` | Accounts | public |
-| `/offers`, `/blog`, `/blog/:slug`, `/faq`, `/contact`, `/feedback` | Content, enquiries, feedback | public |
+| `/faq`, `/contact`, `/feedback` | Content, enquiries, feedback | public |
 
 Preview mode: `/?previewToken=…` (issued by the admin "Preview" button) renders unpublished draft content with a visible banner.
 
-**FAQ assistant** (`components/chat/FaqChatbot.tsx`, mounted in the layout, loaded as its own chunk): a floating chat button (raised above the mobile booking bar) opens a panel, a bottom sheet on phones. On first open it fetches `GET /chat/welcome` for the greeting and quick-reply buttons; questions go to `POST /chat/ask`. Replies show the related questions as tappable chips, and the fallback adds a link to the contact page. The conversation persists across page changes. Answers are deterministic: local NLP → MongoDB text search → fuzzy search, plus a coverage check that keeps unrelated questions from being answered (see `bot-engine.service.ts`). The website only; the admin has no chat widget.
+**FAQ assistant** (`components/chat/FaqChatbot.tsx`, mounted in the layout, loaded as its own chunk): a floating chat button (raised above the mobile booking bar) opens a panel, a bottom sheet on phones. On first open it fetches `GET /chat/welcome` for the greeting and quick-reply buttons; questions go to `POST /chat/ask`. Replies show the related questions as tappable chips and, where one fits, a link to the page with the details; the fallback links to the contact page. The latest question is scrolled to the top of the panel so its answer is read from the first line, and a "More below" button shows while part of it is out of view. The conversation persists across page changes. Answers are deterministic: the FAQs first (local NLP → MongoDB text search → fuzzy search, plus a coverage check that keeps unrelated questions from being answered; see `bot-engine.service.ts`), then the website's own data (`site-answers.ts`): address, prices, rooms, check-in times, payment, cancellation, offers, facilities and house rules, read at the moment of asking. Topics are recognised by their words, including common typos and Hinglish (`topic-matcher.ts`). When the website says nothing on a topic, such as parking, the assistant says so and gives the hotel's number instead of guessing; adding an FAQ or an amenity in the admin fixes that. The website only; the admin has no chat widget.
 
 ### Visual language — "quiet luxury"
 
-* **Typography**: *Cormorant Garamond* (display, headings) + *Manrope* (UI and body). Generous line-height, small-caps eyebrow labels with letter-spacing.
+* **Typography**: *Cormorant Garamond* (display, headings) + *Manrope* (UI and body). The hotel’s name, and only the name, is set in *Allura* (`font-script`), the lettering of the logo; the admin does the same. Generous line-height, small-caps eyebrow labels with letter-spacing.
 * **Palette**: ivory `#FAF7F2` background, ink `#1C1A17` text, brass `#A8844F` accent, deep forest `#24382F` for dark sections, stone neutrals for borders.
 * **Imagery-led layouts**: full-bleed hero with slow cross-fade, 4:5 and 3:2 image ratios, subtle zoom on hover.
 * **Motion**: 300–600 ms ease-out fades and rises on scroll (respecting `prefers-reduced-motion`), header that turns solid on scroll, sticky booking bar on mobile.

@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { ExternalLink, Plus } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { ContentStatus, PostDTO } from '@hms/shared';
 import { confirmAction, Drawer } from '@/components/overlay';
@@ -9,7 +9,7 @@ import { api, type Paged } from '@/lib/api';
 import { fmtDate } from '@/lib/format';
 import { useDebounced } from '@/lib/hooks';
 import { useAction } from '@/lib/query';
-import { ImageField, openOnWebsite, TagInput } from './shared';
+import { ImageField, TagInput } from './shared';
 
 function PostEditor({ post, open, onClose }: { post: PostDTO | null; open: boolean; onClose: () => void }) {
   const [f, setF] = useState({ title: '', slug: '', excerpt: '', body: '', coverImage: '', tags: [] as string[], status: 'DRAFT' as ContentStatus, author: '' });
@@ -111,6 +111,7 @@ export default function Posts() {
     <Card
       bodyClassName="p-0"
       title="Blog posts"
+      description="The website no longer has a journal page, so guests don’t see these posts."
       actions={
         <>
           <Input className="w-56" placeholder="Search titles…" value={search} onChange={(e) => (setSearch(e.target.value), setPage(1))} aria-label="Search posts" />
@@ -141,7 +142,7 @@ export default function Posts() {
                 {p.coverImage ? <img src={p.coverImage} alt="" className="h-10 w-14 rounded object-cover" loading="lazy" /> : <div className="h-10 w-14 rounded bg-slate-100" />}
                 <div>
                   <p className="font-medium text-slate-900">{p.title}</p>
-                  <p className="text-xs text-slate-500">/blog/{p.slug}</p>
+                  <p className="text-xs text-slate-500">{p.slug}</p>
                 </div>
               </div>
             ),
@@ -155,9 +156,6 @@ export default function Posts() {
             align: 'right',
             cell: (p) => (
               <span className="inline-flex gap-1" onClick={(e) => e.stopPropagation()}>
-                <Button size="sm" variant="ghost" icon={ExternalLink} onClick={() => void openOnWebsite(`/blog/${p.slug}`)}>
-                  {p.status === 'PUBLISHED' ? 'View' : 'Preview'}
-                </Button>
                 <Button
                   size="sm"
                   variant="ghost"

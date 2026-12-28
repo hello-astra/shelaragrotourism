@@ -97,6 +97,7 @@ export default function SiteEditor() {
         if (!(await confirmAction({ title: 'Publish to the website?', message: 'Guests will see the current draft immediately.', confirmLabel: 'Publish' }))) return;
         const next = await api<SiteContentStateDTO>('/admin/content/site/publish', { method: 'POST' });
         qc.setQueryData(['site-content'], next);
+        void qc.invalidateQueries({ queryKey: ['brand'] });
         toast.success('Published');
       } else if (kind === 'discard') {
         if (!(await confirmAction({ title: 'Discard draft changes?', message: 'The draft is reset to the published version. Unsaved edits are lost too.', tone: 'danger', confirmLabel: 'Discard' }))) return;
@@ -206,7 +207,7 @@ export default function SiteEditor() {
                 <Field label="Button label">
                   <Input value={b.ctaLabel ?? ''} onChange={(e) => update({ ctaLabel: e.target.value })} />
                 </Field>
-                <Field label="Button link" hint="e.g. /rooms or /offers">
+                <Field label="Button link" hint="e.g. /rooms or /contact">
                   <Input value={b.ctaLink ?? ''} onChange={(e) => update({ ctaLink: e.target.value })} />
                 </Field>
               </div>

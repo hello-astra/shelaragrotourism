@@ -30,6 +30,27 @@ describe('website checkout', () => {
     await updateSettingsSection('payments', { upiVpa: 'hotel@okaxis' }, ADMIN);
   });
 
+  it('tells a room type without rooms (not on sale yet) from one that is fully booked', async () => {
+    const stay = { checkIn: day(200), checkOut: day(201) };
+    const look = async (categoryId: string) => {
+      const { body } = await api().get('/api/v1/public/availability').query({ ...stay, adults: 2, categoryId }).expect(200);
+      const { slug } = body.categories[0].category;
+      const calendar = await api().get(`/api/v1/public/categories/${slug}/calendar`).query({ from: stay.checkIn, to: stay.checkIn }).expect(200);
+      return { ...body.categories[0], day: calendar.body[0] };
+    };
+
+    const empty = await look((await seedCategory({ rooms: 0 })).categoryId);
+    expect(empty).toMatchObject({ available: 0, bookable: false, day: { available: 0, onSale: false } });
+    expect(empty.restrictions).toContain('NO_ROOMS');
+
+    const { categoryId } = await seedCategory({ rooms: 1 });
+    expect(await look(categoryId)).toMatchObject({ available: 1, bookable: true, restrictions: [], day: { available: 1, onSale: true } });
+    await api().post('/api/v1/public/holds').send({ ...stay, rooms: [{ categoryId, adults: 2, children: 0 }] }).expect(201);
+    const full = await look(categoryId);
+    expect(full).toMatchObject({ available: 0, bookable: false, day: { available: 0, onSale: true } });
+    expect(full.restrictions).not.toContain('NO_ROOMS');
+  });
+
   it('holds rooms, books idempotently and replays the original response', async () => {
     const { categoryId } = await seedCategory({ rooms: 2 });
     const stay = { checkIn: day(30), checkOut: day(32), rooms: [{ categoryId, adults: 2, children: 1 }] };

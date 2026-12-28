@@ -66,6 +66,8 @@ export async function searchAvailability(q: AvailabilityQuery): Promise<Availabi
     const restrictions = stayRestrictions(days, q.checkIn, q.checkOut);
     if (occupancyError(category, adultsPerRoom, childrenPerRoom)) restrictions.push('OCCUPANCY');
     if (available === 0) restrictions.push('SOLD_OUT');
+    // Nothing to sell because the category has no rooms in service, rather than because they are taken.
+    if (nights.every((date) => days.get(date)!.totalRooms === 0)) restrictions.push('NO_ROOMS');
     else if (available < q.rooms) restrictions.push(`ONLY_${available}_LEFT`);
     const priced = priceLine(category, nights, adultsPerRoom, childrenPerRoom, ctx);
     // "Only n left" and per-room occupancy are informational: guests may mix categories
@@ -107,6 +109,8 @@ export async function availabilityCalendar(categoryId: string, from: DateOnly, t
     return {
       date,
       available: availableOf(d),
+      /** False when the category has no rooms in service that night: not on sale yet, rather than full. */
+      onSale: d.totalRooms > 0,
       rate: resolveNightlyRate(category, date, ctx).rate,
       stopSell: d.stopSell,
       closedToArrival: d.closedToArrival,

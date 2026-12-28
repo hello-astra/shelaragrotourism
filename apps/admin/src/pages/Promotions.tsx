@@ -120,7 +120,7 @@ function PromotionDialog({ promo, open, onClose, categories }: { promo: Promotio
             <Input value={f.slug} onChange={(e) => setF({ ...f, slug: e.target.value })} />
           </Field>
         </div>
-        <Field label="Description (shown on the Offers page)">
+        <Field label="Description (shown on the website)">
           <Textarea rows={3} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />
         </Field>
         <Field label="Image URL" hint="An uploaded image path (/uploads/…) or https URL">
@@ -156,7 +156,7 @@ function PromotionDialog({ promo, open, onClose, categories }: { promo: Promotio
           <ChannelPicker value={channels} onChange={setChannels} emptyLabel="Choose at least one" />
         </Field>
         <div className="flex flex-wrap gap-4">
-          <Checkbox label="Show on the website Offers page" checked={f.showOnWebsite} onChange={(e) => setF({ ...f, showOnWebsite: e.target.checked })} />
+          <Checkbox label="Show on the website" checked={f.showOnWebsite} onChange={(e) => setF({ ...f, showOnWebsite: e.target.checked })} />
           <Checkbox label="Active" checked={f.isActive} onChange={(e) => setF({ ...f, isActive: e.target.checked })} />
         </div>
       </div>

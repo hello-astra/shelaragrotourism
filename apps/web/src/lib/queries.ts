@@ -1,9 +1,9 @@
-import type { AvailabilityResponseDTO, ChatWelcomeDTO, FaqDTO, GuestBookingDTO, PostDTO, PromotionDTO, TestimonialDTO } from '@hms/shared';
+import type { AvailabilityResponseDTO, ChatWelcomeDTO, FaqDTO, GuestBookingDTO, PromotionDTO, TestimonialDTO } from '@hms/shared';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { api } from './api';
 import { useAuth } from './auth-store';
 import { getBookingToken, getPreviewToken } from './session-storage';
-import type { GuestBookingView, Paged, PublicCategory, PublicSite, SearchParams } from './types';
+import type { GuestBookingView, PublicCategory, PublicSite, SearchParams } from './types';
 
 const previewHeaders = () => ({ 'X-Preview-Token': getPreviewToken() });
 
@@ -60,6 +60,8 @@ export function useAvailability(search: SearchParams | null, filters: Availabili
 export interface CalendarDay {
   date: string;
   available: number;
+  /** False when the room type has no rooms in service that night. */
+  onSale: boolean;
   rate: number;
   stopSell: boolean;
   closedToArrival: boolean;
@@ -92,23 +94,6 @@ export function useFaqs() {
 /** FAQ assistant greeting and quick replies; fetched the first time the chat is opened. */
 export function useChatWelcome(enabled: boolean) {
   return useQuery({ queryKey: ['chat-welcome'], queryFn: () => api<ChatWelcomeDTO>('/chat/welcome', { auth: false }), enabled, staleTime: 10 * 60_000 });
-}
-
-export function usePosts(page: number, tag?: string) {
-  return useQuery({
-    queryKey: ['posts', page, tag],
-    queryFn: () => api<Paged<PostDTO>>(`/public/posts?${qs({ page, pageSize: 9, tag })}`, { auth: false }),
-    placeholderData: keepPreviousData,
-  });
-}
-
-export function usePost(slug: string | undefined) {
-  return useQuery({
-    queryKey: ['post', slug, getPreviewToken()],
-    queryFn: () => api<PostDTO>(`/public/posts/${encodeURIComponent(slug!)}`, { headers: previewHeaders(), auth: false }),
-    enabled: !!slug,
-    retry: (count, err) => (err as { status?: number }).status !== 404 && count < 2,
-  });
 }
 
 export function useGuestBooking(ref: string | undefined) {

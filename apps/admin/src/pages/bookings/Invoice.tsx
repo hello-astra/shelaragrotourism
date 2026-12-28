@@ -3,6 +3,7 @@ import { Printer } from 'lucide-react';
 import { useEffect } from 'react';
 import { Link, useParams } from 'react-router';
 import type { BookingDTO, PaymentDTO, SettingsDTO } from '@hms/shared';
+import { Brand } from '@/components/Brand';
 import { Button, QueryState } from '@/components/ui';
 import { api } from '@/lib/api';
 import { fmtDate, fmtDateTime, methodLabel, money } from '@/lib/format';
@@ -43,7 +44,8 @@ export default function Invoice() {
               <article className="mx-auto max-w-3xl bg-white p-10 shadow-sm print:max-w-none print:p-0 print:shadow-none">
                 <header className="flex flex-wrap items-start justify-between gap-6 border-b border-slate-200 pb-6">
                   <div>
-                    <h1 className="text-2xl font-semibold text-slate-900">{hotel.name}</h1>
+                    <Brand size="lg" />
+                    <h1 className="mt-4 font-semibold text-slate-900">{hotel.name}</h1>
                     {hotel.address ? <p className="mt-1 max-w-xs text-sm text-slate-600">{hotel.address}</p> : null}
                     <p className="text-sm text-slate-600">
                       {[hotel.phone, hotel.email].filter(Boolean).join(' · ')}

@@ -4,7 +4,7 @@ A production-oriented hotel platform that replaces an Excel booking register and
 
 * **Reservation & inventory engine.** One transactional booking engine serves the website, front desk and OTA bookings relayed by Stayflexi, so the same room can never be sold twice.
 * **Admin dashboard.** Bookings, front desk, payments (cash, UPI and bank kept separate), the Excel-style register, monthly financial summaries, analytics, rooms, pricing, promotions, the channel manager connection, website content, users and roles, audit, notifications and settings.
-* **Guest website.** A premium booking site: live availability, room details, checkout with a timed room hold, UPI payment references, booking lookup, cancellation requests, plus blog, offers, FAQ, contact and feedback pages, and an FAQ chat assistant (deterministic, no LLM) that logs the questions it can't answer.
+* **Guest website.** A premium booking site: live availability, room details, checkout with a timed room hold, UPI payment references, booking lookup, cancellation requests, plus FAQ, contact and feedback pages, and an FAQ chat assistant (deterministic, no LLM) that logs the questions it can't answer.
 
 | | |
 |---|---|
@@ -87,7 +87,8 @@ scripts/        Local MongoDB replica-set helper
 * authentication (refresh rotation and reuse detection) and RBAC;
 * channel manager sync: signed / token webhooks, duplicate delivery, modifications, stale versions, cancellations, overbooking alerts, availability push, website / front-desk bookings shared without payment data (new, changed, cancelled), echo detection, retries, the website booking-engine mode;
 * the legacy Excel import;
-* the FAQ assistant: each matching layer, unrelated questions falling through, missed-question logging, retraining, and FAQs from before the assistant existed.
+* the FAQ assistant: each matching layer, unrelated questions falling through, missed-question logging, retraining, and FAQs from before the assistant existed;
+* answers from the website's data: about 340 guest questions matched to the right topic, and replies that never state more than the website does.
 
 Most tests also assert that inventory counters reconcile exactly with bookings afterwards.
 
@@ -110,8 +111,8 @@ Most tests also assert that inventory counters reconcile exactly with bookings a
   * booking lookup and a wrong-contact rejection;
   * a cancellation request;
   * the contact and feedback forms;
-  * blog, FAQ and offers;
-  * the FAQ chat assistant: quick replies, a rephrased question, a typo and the fallback.
+  * the FAQ page and home page offers;
+  * the FAQ chat assistant: quick replies, a rephrased question, a typo, an answer from the website's data and the fallback, and every answer shown from its first line on desktop and phone.
 
 For faster iteration on specs, start that stack yourself and run with `E2E_REUSE=1`.
 

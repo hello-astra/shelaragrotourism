@@ -7,7 +7,7 @@ export const chatRoutes = defineModule({
   prefix: 'chat',
   tag: 'FAQ assistant',
   description:
-    'Deterministic FAQ chatbot for the guest website (no LLM). Questions fall through local NLP → MongoDB text search → fuzzy search; unanswered ones are logged for review.',
+    'Deterministic FAQ chatbot for the guest website (no LLM). Questions fall through the FAQs (local NLP → MongoDB text search → fuzzy search), then answers built from the website’s own data; unanswered ones are logged for review.',
   routes: [
     route({
       method: 'get',
@@ -19,7 +19,7 @@ export const chatRoutes = defineModule({
       method: 'post',
       path: '/ask',
       summary: 'Ask the FAQ assistant a question',
-      description: '`source` says which layer answered: `nlp`, `text`, `fuzzy`, or `fallback` (question logged, quick replies suggested).',
+      description: '`source` says which layer answered: `nlp`, `text`, `fuzzy` (an FAQ), `site` (the website’s own data, with a `link` to the page) or `fallback` (question logged, quick replies suggested).',
       rateLimit: 'publicWrite',
       body: z.object({
         message: z.string().trim().min(1, 'Type a question').max(300, 'Please keep your question under 300 characters'),

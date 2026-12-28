@@ -88,7 +88,7 @@ Unauthenticated website endpoints: availability, quotes, holds and checkout
 
 ## FAQ assistant
 
-Deterministic FAQ chatbot for the guest website (no LLM). Questions fall through local NLP → MongoDB text search → fuzzy search; unanswered ones are logged for review.
+Deterministic FAQ chatbot for the guest website (no LLM). Questions fall through the FAQs (local NLP → MongoDB text search → fuzzy search), then answers built from the website’s own data; unanswered ones are logged for review.
 
 | Method | Path | Access | Summary |
 |---|---|---|---|

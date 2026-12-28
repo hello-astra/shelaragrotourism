@@ -18,6 +18,8 @@
   --color-success: #3f6b4f;
 
   --font-display: "Cormorant Garamond", ui-serif, Georgia, "Times New Roman", serif;
+  /* The logo's lettering: for the hotel's name only. */
+  --font-script: "Allura", "Segoe Script", cursive;
   --font-sans: "Manrope", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
 
   --ease-luxe: cubic-bezier(0.22, 1, 0.36, 1);

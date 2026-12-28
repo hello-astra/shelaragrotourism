@@ -3,6 +3,7 @@ import { Check, Mail, MapPin, MessageCircle, Pause, Phone, Play, Quote } from 'l
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router';
+import { BrandName } from '@/components/layout/Brand';
 import { RoomCard } from '@/components/rooms/RoomCard';
 import { SearchBar } from '@/components/search/SearchBar';
 import { ButtonLink } from '@/components/ui/Button';
@@ -25,6 +26,7 @@ function Hero({ banners, hotelName, tagline }: { banners: BannerDTO[]; hotelName
     return () => clearInterval(t);
   }, [paused, reduce, count]);
   const banner = banners[index];
+  const showsName = !banner || banner.title === hotelName;
 
   return (
     <section aria-roledescription="carousel" aria-label="Welcome" className="relative flex min-h-[100svh] flex-col justify-end overflow-hidden bg-forest-dark text-white">
@@ -48,9 +50,21 @@ function Hero({ banners, hotelName, tagline }: { banners: BannerDTO[]; hotelName
       <div className="container-page relative z-10 pb-10 pt-40 md:pb-14">
         <AnimatePresence mode="wait">
           <motion.div key={index} initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -12 }} transition={{ duration: 0.8, ease: [0.22, 1, 0.36, 1] }} className="max-w-3xl">
-            <p className="eyebrow mb-5 text-white/85">{tagline || hotelName}</p>
-            <h1 className="text-5xl leading-[0.98] sm:text-6xl lg:text-7xl">{banner?.title ?? hotelName}</h1>
-            {banner?.subtitle && <p className="mt-6 max-w-xl text-lg leading-relaxed text-white/85">{banner.subtitle}</p>}
+            {/* The hotel's own name is laid out like the logo, subtitle underneath; a banner's title has it above. */}
+            {showsName ? (
+              <>
+                <h1>
+                  <BrandName name={hotelName} className="block text-[5rem] leading-[0.75] tracking-normal sm:text-[7rem] lg:text-[8.5rem]" />
+                </h1>
+                {tagline && <p className="eyebrow mt-4 text-white/85">{tagline}</p>}
+              </>
+            ) : (
+              <>
+                <p className="eyebrow mb-5 text-white/85">{tagline || hotelName}</p>
+                <h1 className="text-5xl leading-[0.98] sm:text-6xl lg:text-7xl">{banner.title}</h1>
+              </>
+            )}
+            {banner?.subtitle && !(showsName && banner.subtitle === tagline) && <p className="mt-6 max-w-xl text-lg leading-relaxed text-white/85">{banner.subtitle}</p>}
             {banner?.ctaLabel && banner.ctaLink && (
               <Link to={banner.ctaLink} className="eyebrow mt-7 inline-flex items-center gap-2 border-b border-white/60 pb-1 text-white transition-colors hover:border-white">
                 {banner.ctaLabel} <span aria-hidden="true">→</span>
@@ -217,14 +231,7 @@ export default function HomePage() {
       {/* Offers */}
       {(promotions.data?.length ?? 0) > 0 && (
         <section className="container-page py-24 md:py-32">
-          <div className="flex flex-col justify-between gap-6 md:flex-row md:items-end">
-            <SectionHeading eyebrow="Offers" title="Reasons to book direct" />
-            <Reveal>
-              <Link to="/offers" className="eyebrow text-brass-dark hover:underline">
-                All offers
-              </Link>
-            </Reveal>
-          </div>
+          <SectionHeading eyebrow="Offers" title="Reasons to book direct" />
           <div className="mt-14 grid gap-10 md:grid-cols-2">
             {promotions.data!.slice(0, 2).map((p, i) => (
               <Reveal key={p._id} delay={i * 0.08}>

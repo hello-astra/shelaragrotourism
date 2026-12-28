@@ -332,7 +332,7 @@ export default function RoomsPage() {
                           )}
                           <div className="mt-4 space-y-1 text-sm">
                             {soldOut ? (
-                              <p className="font-medium text-danger">Sold out for these dates</p>
+                              <p className="font-medium text-danger">{restrictionMessage(option.restrictions.includes('NO_ROOMS') ? 'NO_ROOMS' : 'SOLD_OUT')}</p>
                             ) : blockers.length ? (
                               blockers.map((r) => (
                                 <p key={r} className="font-medium text-danger">
@@ -353,7 +353,7 @@ export default function RoomsPage() {
                             </div>
                             {selectedCount === 0 ? (
                               <Button onClick={() => add(option)} disabled={!canAdd}>
-                                {soldOut ? 'Sold out' : 'Select room'}
+                                {option.restrictions.includes('NO_ROOMS') ? 'Not open yet' : soldOut ? 'Sold out' : 'Select room'}
                               </Button>
                             ) : (
                               <div className="w-48">

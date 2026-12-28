@@ -7,38 +7,16 @@ import { toast } from 'sonner';
 import { logout } from '@/lib/auth';
 import { useAuth } from '@/lib/auth-store';
 import { cn } from '@/lib/format';
-import { useSite } from '@/lib/queries';
 import { useFocusTrap } from '../ui/Dialog';
 import { Popover } from '../ui/Popover';
+import { Brand } from './Brand';
 import { BookNowLink } from '@/components/booking/StayflexiEngine';
 
 const NAV = [
   { to: '/rooms', label: 'Rooms' },
-  { to: '/offers', label: 'Offers' },
   { to: '/#gallery', label: 'Gallery' },
-  { to: '/blog', label: 'Journal' },
   { to: '/contact', label: 'Contact' },
 ];
-
-export function Brand({ light, className }: { light?: boolean; className?: string }) {
-  const { data } = useSite();
-  const brand = data?.content.brand;
-  return (
-    <Link to="/" className={cn('flex items-center gap-3', className)} aria-label={`${brand?.hotelName ?? 'Home'} — home`}>
-      {brand?.logoUrl ? (
-        <img src={brand.logoUrl} alt="" className="h-10 w-auto" />
-      ) : (
-        <span className={cn('grid h-10 w-10 place-items-center border font-display text-xl', light ? 'border-white/60 text-white' : 'border-forest text-forest')} aria-hidden="true">
-          {brand?.hotelName?.charAt(0) ?? 'H'}
-        </span>
-      )}
-      <span className="leading-tight">
-        <span className={cn('block font-display text-2xl tracking-wide', light ? 'text-white' : 'text-ink')}>{brand?.hotelName}</span>
-        {brand?.tagline && <span className={cn('eyebrow hidden text-[0.6rem] sm:block', light ? 'text-white/75' : 'text-ink-muted')}>{brand.tagline}</span>}
-      </span>
-    </Link>
-  );
-}
 
 function AccountMenu({ light }: { light: boolean }) {
   const user = useAuth((s) => s.user);

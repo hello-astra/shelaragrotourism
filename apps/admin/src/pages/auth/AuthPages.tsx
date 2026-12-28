@@ -1,10 +1,10 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { Hotel } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useForm } from 'react-hook-form';
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { toast } from 'sonner';
 import { z } from 'zod';
+import { Brand } from '@/components/Brand';
 import { Button, Field, Input, Notice } from '@/components/ui';
 import { api } from '@/lib/api';
 import { login } from '@/lib/auth';
@@ -16,10 +16,8 @@ function AuthShell({ title, subtitle, children }: { title: string; subtitle?: st
     <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4">
       <div className="w-full max-w-sm">
         <div className="mb-6 flex flex-col items-center text-center">
-          <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-indigo-600 text-white">
-            <Hotel className="h-5 w-5" />
-          </span>
-          <h1 className="mt-4 text-lg font-semibold text-slate-900">{title}</h1>
+          <Brand size="lg" stacked />
+          <h1 className="mt-6 text-lg font-semibold text-slate-900">{title}</h1>
           {subtitle ? <p className="mt-1 text-sm text-slate-500">{subtitle}</p> : null}
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">{children}</div>
